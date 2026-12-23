@@ -1,0 +1,472 @@
+<template>
+  <q-layout view="lHh Lpr lFf">
+    <!-- Left Fixed Deep Navy Sidebar -->
+    <q-drawer
+      v-model="leftDrawerOpen"
+      show-if-above
+      :width="248"
+      :breakpoint="960"
+      class="ss-sidebar text-white"
+    >
+      <div class="ss-brand-header row items-center no-wrap q-px-md">
+        <div class="ss-brand-logo row items-center justify-center">
+          <q-icon name="shield" size="20px" color="white" />
+        </div>
+        <div class="q-ml-sm overflow-hidden">
+          <div class="text-subtitle1 text-weight-bold ellipsis" style="letter-spacing: 0.03em">
+            SafeSite
+          </div>
+          <div class="text-caption text-blue-grey-3 ellipsis" style="font-size: 11px; margin-top: -2px">
+            智慧工地安全管理平台
+          </div>
+        </div>
+      </div>
+
+      <q-separator dark style="opacity: 0.14" />
+
+      <q-scroll-area class="ss-nav-scroll">
+        <q-list padding class="q-px-sm">
+          <q-item-label header class="text-blue-grey-4 text-caption q-pb-xs q-pt-sm">
+            核心安全管理
+          </q-item-label>
+
+          <q-item
+            v-for="item in visibleMenuItems"
+            :key="item.to"
+            :to="item.to"
+            clickable
+            v-ripple
+            class="ss-nav-item q-mb-xs"
+            active-class="ss-nav-active"
+          >
+            <q-item-section avatar style="min-width: 34px">
+              <q-icon :name="item.icon" size="20px" />
+            </q-item-section>
+            <q-item-section>
+              <q-item-label class="text-body2 ellipsis">{{ item.label }}</q-item-label>
+            </q-item-section>
+            <q-item-section v-if="item.planned" side>
+              <span class="ss-planned-pill">{{ item.planned }}</span>
+            </q-item-section>
+            <q-item-section v-else-if="item.badgeCount && item.badgeCount > 0" side>
+              <q-badge color="negative" :label="item.badgeCount" rounded />
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </q-scroll-area>
+
+      <div class="ss-sidebar-footer q-pa-md">
+        <div class="text-caption text-blue-grey-3">Phase 1A Demo 模式</div>
+        <div class="text-caption text-blue-grey-5" style="font-size: 11px">
+          本地持久化 (LocalStorage + IndexedDB)
+        </div>
+      </div>
+    </q-drawer>
+
+    <!-- Top Header -->
+    <q-header bordered class="bg-white text-slate-900 ss-header">
+      <q-toolbar class="q-px-md" style="min-height: 60px">
+        <q-btn
+          flat
+          dense
+          round
+          icon="menu"
+          color="grey-8"
+          class="q-mr-sm"
+          @click="leftDrawerOpen = !leftDrawerOpen"
+        />
+
+        <!-- Site & WorkZone Switcher -->
+        <div class="row items-center q-gutter-sm no-wrap">
+          <q-icon name="domain" color="primary" size="20px" class="gt-xs" />
+          <div class="gt-sm">
+            <div class="text-caption text-grey-6" style="line-height: 1.1">目前工地</div>
+            <div class="text-body2 text-weight-bold text-grey-9">
+              {{ currentSiteName }}
+            </div>
+          </div>
+
+          <q-select
+            :model-value="auth.activeZoneId"
+            :options="zoneOptions"
+            emit-value
+            map-options
+            outlined
+            dense
+            options-dense
+            bg-color="grey-1"
+            style="min-width: 175px"
+            aria-label="切換施工工區"
+            @update:model-value="auth.setZone"
+          >
+            <template #prepend>
+              <q-icon name="place" size="16px" color="primary" />
+            </template>
+          </q-select>
+        </div>
+
+        <q-space />
+
+        <!-- Right Controls: Notifications, Role Switcher, User, Clock -->
+        <div class="row items-center q-gutter-sm no-wrap">
+          <!-- Contractor Scope Picker when in Contractor Demo role -->
+          <q-select
+            v-if="auth.isContractor"
+            :model-value="auth.activeContractorId"
+            :options="contractorScopeOptions"
+            emit-value
+            map-options
+            outlined
+            dense
+            options-dense
+            bg-color="amber-1"
+            style="min-width: 175px"
+            aria-label="切換示範承攬商"
+            @update:model-value="auth.setContractorScope"
+          >
+            <template #prepend>
+              <q-icon name="business" size="16px" color="amber-9" />
+            </template>
+          </q-select>
+
+          <!-- Demo Role Switcher -->
+          <q-select
+            :model-value="auth.activeRole"
+            :options="roleOptions"
+            emit-value
+            map-options
+            outlined
+            dense
+            options-dense
+            style="min-width: 185px"
+            aria-label="切換 Demo 角色"
+            @update:model-value="onRoleChange"
+          >
+            <template #prepend>
+              <q-icon name="admin_panel_settings" size="17px" :color="ROLE_LABELS[auth.activeRole].color" />
+            </template>
+          </q-select>
+
+          <!-- System Notifications -->
+          <q-btn flat round dense icon="notifications_none" color="grey-8">
+            <q-badge
+              v-if="metrics.pendingTasks.value.length > 0"
+              color="negative"
+              floating
+              :label="metrics.pendingTasks.value.length"
+            />
+            <q-menu style="width: 360px">
+              <div class="q-pa-sm bg-grey-1 row items-center justify-between">
+                <span class="text-subtitle2 text-weight-bold">系統待辦與安全通知</span>
+                <q-badge color="primary" :label="`${metrics.pendingTasks.value.length} 筆`" />
+              </div>
+              <q-separator />
+              <q-list separator style="max-height: 320px; overflow-y: auto">
+                <q-item
+                  v-for="task in metrics.pendingTasks.value.slice(0, 8)"
+                  :key="task.id"
+                  clickable
+                  v-close-popup
+                  :to="task.route"
+                >
+                  <q-item-section avatar style="min-width: 28px">
+                    <q-icon
+                      :name="task.severity === 'critical' ? 'error' : 'warning'"
+                      :color="task.severity === 'critical' ? 'negative' : 'warning'"
+                      size="18px"
+                    />
+                  </q-item-section>
+                  <q-item-section>
+                    <q-item-label class="text-caption text-weight-bold">{{ task.title }}</q-item-label>
+                    <q-item-label caption>{{ task.subtitle }}</q-item-label>
+                  </q-item-section>
+                </q-item>
+                <q-item v-if="metrics.pendingTasks.value.length === 0">
+                  <q-item-section class="text-center text-grey-6 text-caption q-py-md">
+                    目前無待處理異常通知
+                  </q-item-section>
+                </q-item>
+              </q-list>
+            </q-menu>
+          </q-btn>
+
+          <q-separator vertical inset class="gt-sm" />
+
+          <!-- Current User -->
+          <div class="row items-center no-wrap gt-xs">
+            <q-avatar size="30px" :color="ROLE_LABELS[auth.activeRole].color" text-color="white" class="text-weight-bold">
+              {{ auth.currentUser.displayName.slice(0, 1) }}
+            </q-avatar>
+            <div class="q-ml-xs gt-md">
+              <div class="text-caption text-weight-bold text-grey-9" style="line-height: 1.2">
+                {{ auth.currentUser.displayName }}
+              </div>
+              <div class="text-caption text-grey-6" style="font-size: 11px; line-height: 1.1">
+                {{ ROLE_LABELS[auth.activeRole].shortLabel }}
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Clock -->
+          <div class="gt-lg text-right ss-mono text-grey-7 q-pl-sm" style="font-size: 12px; line-height: 1.2">
+            <div>{{ clockDate }}</div>
+            <div class="text-weight-bold text-grey-9">{{ clockTime }}</div>
+          </div>
+        </div>
+      </q-toolbar>
+
+      <!-- Read-only / Role Banner for Manager or Contractor -->
+      <div
+        v-if="auth.isReadOnly"
+        class="bg-blue-grey-1 text-blue-grey-9 q-px-md q-py-xs text-caption row items-center q-gutter-xs"
+        style="border-top: 1px solid #e2e8f0"
+      >
+        <q-icon name="visibility" size="15px" />
+        <span>目前為「業主／管理階層」Demo 唯讀模式，可檢視全工地統計與安全紀錄，不可執行修改或審核操作。</span>
+      </div>
+      <div
+        v-else-if="auth.isContractor"
+        class="bg-amber-1 text-amber-10 q-px-md q-py-xs text-caption row items-center q-gutter-xs"
+        style="border-top: 1px solid #fde68a"
+      >
+        <q-icon name="business" size="15px" />
+        <span>
+          目前為「承攬商」Demo 模式（{{ store.getContractorName(auth.activeContractorId) }}）：僅顯示本公司人員、作業許可與缺失，無法審核許可或修改其他承攬商資料。
+        </span>
+      </div>
+    </q-header>
+
+    <!-- Main Workspace -->
+    <q-page-container class="ss-page-container">
+      <q-page>
+        <div v-if="store.loading && !store.initialized" class="row justify-center q-pa-xl">
+          <q-spinner color="primary" size="42px" />
+        </div>
+        <div v-else-if="store.errorMessage" class="ss-page">
+          <q-banner rounded class="bg-red-1 text-negative">
+            {{ store.errorMessage }}
+          </q-banner>
+        </div>
+        <router-view v-else />
+      </q-page>
+    </q-page-container>
+  </q-layout>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useQuasar } from 'quasar';
+import { useRoute, useRouter } from 'vue-router';
+import type { Role } from '@/types';
+import { ROLE_LABELS } from '@/constants/safety';
+import { useAuthStore } from '@/stores/authStore';
+import { usePlatformStore } from '@/stores/platformStore';
+import { useDashboardMetrics } from '@/composables/useDashboardMetrics';
+
+const $q = useQuasar();
+const route = useRoute();
+const router = useRouter();
+const auth = useAuthStore();
+const store = usePlatformStore();
+const metrics = useDashboardMetrics();
+
+const leftDrawerOpen = ref(true);
+const clockDate = ref('');
+const clockTime = ref('');
+let clockTimer: ReturnType<typeof setInterval> | null = null;
+
+function updateClock() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  clockDate.value = `${y}/${m}/${d}`;
+  clockTime.value = `${hh}:${mm}:${ss}`;
+}
+
+onMounted(() => {
+  updateClock();
+  clockTimer = setInterval(updateClock, 1000);
+  if (!store.initialized) {
+    void store.hydrate();
+  }
+});
+
+onBeforeUnmount(() => {
+  if (clockTimer) clearInterval(clockTimer);
+});
+
+const currentSiteName = computed(
+  () => store.sites.find((s) => s.id === auth.activeSiteId)?.name ?? '新竹先進製程晶圓廠新建工程'
+);
+
+const zoneOptions = computed(() => [
+  { label: '全部工區 (All Zones)', value: 'ALL' },
+  ...store.zones.map((z) => ({ label: z.name, value: z.id })),
+]);
+
+const contractorScopeOptions = computed(() =>
+  store.contractors.map((c) => ({ label: c.companyName, value: c.id }))
+);
+
+const roleOptions = (Object.keys(ROLE_LABELS) as Role[]).map((r) => ({
+  label: ROLE_LABELS[r].label,
+  value: r,
+}));
+
+interface MenuItem {
+  label: string;
+  icon: string;
+  to: string;
+  planned?: string;
+  badgeCount?: number;
+  roles: Role[];
+}
+
+const visibleMenuItems = computed<MenuItem[]>(() => {
+  const all: MenuItem[] = [
+    {
+      label: '安全戰情中心',
+      icon: 'space_dashboard',
+      to: '/dashboard',
+      roles: ['ADMIN', 'EHS_OFFICER', 'CONTRACTOR', 'MANAGER'],
+    },
+    {
+      label: '承攬商管理',
+      icon: 'apartment',
+      to: '/contractors',
+      roles: ['ADMIN', 'EHS_OFFICER', 'CONTRACTOR', 'MANAGER'],
+    },
+    {
+      label: '人員與證照管理',
+      icon: 'badge',
+      to: '/workers',
+      roles: ['ADMIN', 'EHS_OFFICER', 'CONTRACTOR', 'MANAGER'],
+    },
+    {
+      label: '高風險作業許可',
+      icon: 'assignment_turned_in',
+      to: '/permits',
+      badgeCount: metrics.kpis.value.pendingPermitsCount,
+      roles: ['ADMIN', 'EHS_OFFICER', 'CONTRACTOR', 'MANAGER'],
+    },
+    {
+      label: '危害告知與工具箱會議',
+      icon: 'campaign',
+      to: '/notifications',
+      planned: '1B',
+      roles: ['ADMIN', 'EHS_OFFICER', 'CONTRACTOR', 'MANAGER'],
+    },
+    {
+      label: '安全巡檢與缺失改善',
+      icon: 'fact_check',
+      to: '/defects',
+      badgeCount: metrics.kpis.value.overdueDefectsCount,
+      roles: ['ADMIN', 'EHS_OFFICER', 'CONTRACTOR', 'MANAGER'],
+    },
+    {
+      label: '智慧監控中心',
+      icon: 'videocam',
+      to: '/monitoring',
+      planned: '1C',
+      roles: ['ADMIN', 'EHS_OFFICER', 'MANAGER'],
+    },
+    {
+      label: '緊急應變與事件通報',
+      icon: 'emergency',
+      to: '/emergency',
+      planned: '1B',
+      roles: ['ADMIN', 'EHS_OFFICER', 'CONTRACTOR', 'MANAGER'],
+    },
+    {
+      label: 'AI 風險評估助手',
+      icon: 'psychology',
+      to: '/risk-assessment',
+      planned: '1C',
+      roles: ['ADMIN', 'EHS_OFFICER', 'CONTRACTOR', 'MANAGER'],
+    },
+    {
+      label: '統計與稽核報表',
+      icon: 'bar_chart',
+      to: '/reports',
+      planned: '1B',
+      roles: ['ADMIN', 'EHS_OFFICER', 'MANAGER'],
+    },
+    {
+      label: '系統設定',
+      icon: 'settings',
+      to: '/settings',
+      roles: ['ADMIN', 'EHS_OFFICER'],
+    },
+  ];
+  return all.filter((m) => m.roles.includes(auth.activeRole));
+});
+
+function onRoleChange(role: Role) {
+  auth.setRole(role);
+  $q.notify({
+    type: 'info',
+    position: 'top',
+    message: `已切換 Demo 角色為：${ROLE_LABELS[role].label}`,
+    timeout: 2200,
+  });
+  if (route.path === '/settings' && role !== 'ADMIN' && role !== 'EHS_OFFICER') {
+    void router.push('/dashboard');
+  }
+}
+</script>
+
+<style scoped>
+.ss-sidebar {
+  background-color: var(--ss-sidebar-bg);
+  display: flex;
+  flex-direction: column;
+}
+.ss-brand-header {
+  height: 60px;
+}
+.ss-brand-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  background-color: var(--ss-teal);
+  flex-shrink: 0;
+}
+.ss-nav-scroll {
+  height: calc(100vh - 124px);
+}
+.ss-nav-item {
+  border-radius: 6px;
+  color: #cbd5e1;
+  min-height: 40px;
+  transition: background-color 0.15s ease;
+}
+.ss-nav-item:hover {
+  background-color: var(--ss-sidebar-hover);
+  color: #ffffff;
+}
+.ss-nav-active {
+  background-color: var(--ss-sidebar-active) !important;
+  color: #ffffff !important;
+  font-weight: 600;
+}
+.ss-planned-pill {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+.ss-sidebar-footer {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.ss-header {
+  border-bottom: 1px solid var(--ss-border);
+}
+.ss-page-container {
+  background-color: var(--ss-page-bg);
+}
+</style>
