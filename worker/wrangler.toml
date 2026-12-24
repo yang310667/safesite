@@ -19,7 +19,7 @@ RATE_LIMIT_WINDOW_SEC = "60"
 [[d1_databases]]
 binding = "DB"
 database_name = "safesite-regulations"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "f4e2e6bc-8811-432f-83e1-2a09cd7b828c"
 migrations_dir = "migrations"
 
 [env.staging]
