@@ -53,6 +53,23 @@ export interface ClarificationOption {
   topic: string;
 }
 
+export type HighlightType =
+  | 'keyword'
+  | 'numeric'
+  | 'obligation'
+  | 'prohibition'
+  | 'condition'
+  | 'exception';
+
+export interface RegulationHighlight {
+  articleId: string;
+  text: string;
+  type: HighlightType;
+  reason: string;
+  startOffset: number;
+  endOffset: number;
+}
+
 export interface RegulationQueryResponse {
   queryLogId: string | null;
   status: 'answered' | 'clarification_required' | 'insufficient_evidence' | 'error';
@@ -64,6 +81,7 @@ export interface RegulationQueryResponse {
   exceptions: string[];
   safetyNotes: string[];
   citations: RegulationCitation[];
+  highlights?: RegulationHighlight[];
   clarificationOptions: ClarificationOption[];
   verificationStatus: string;
   verificationNotes: string[];
@@ -193,6 +211,7 @@ export const regulationApiService = {
         exceptions: [],
         safetyNotes: [],
         citations: [],
+        highlights: [],
         clarificationOptions: [],
         verificationStatus: 'NOT_APPLICABLE',
         verificationNotes: ['前端環境變數 VITE_REGULATION_API_URL 未設定。'],

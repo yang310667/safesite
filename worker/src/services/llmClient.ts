@@ -1,4 +1,9 @@
-import type { KeyRequirementCard, RegulationCitation, WorkerEnv } from '../types';
+import type {
+  KeyRequirementCard,
+  LlmHighlightCandidate,
+  RegulationCitation,
+  WorkerEnv,
+} from '../types';
 import { REGULATION_SYSTEM_PROMPT } from '../constants';
 
 export interface LlmSynthesisResult {
@@ -6,6 +11,8 @@ export interface LlmSynthesisResult {
   summaryAnswer: string | null;
   safetyNotes: string[];
   citedArticles: string[];
+  semanticTerms: string[];
+  highlightCandidates: LlmHighlightCandidate[];
   errorDetail?: string;
 }
 
@@ -30,7 +37,7 @@ export function buildUserContextPayload(
     .slice(0, 4)
     .map(
       (a, i) =>
-        `[官方現行條文 ${i + 1}] ${a.regulationName} (${a.pcode}) ${a.articleNo} [${a.effectiveStatus}]\n` +
+        `[官方現行條文 ${i + 1}] articleId=${a.articleId} | ${a.regulationName} (${a.pcode}) ${a.articleNo} [${a.effectiveStatus}]\n` +
         `章節：${a.chapter}\n原文：${a.fullText.slice(0, 1200)}`
     )
     .join('\n\n');
@@ -54,6 +61,8 @@ function parseJsonResponse(rawText: string): {
   summaryAnswer: string | null;
   safetyNotes: string[];
   citedArticles: string[];
+  semanticTerms: string[];
+  highlightCandidates: LlmHighlightCandidate[];
 } {
   const cleaned = rawText
     .replace(/^```(?:json)?\s*/i, '')
@@ -64,6 +73,8 @@ function parseJsonResponse(rawText: string): {
       summaryAnswer?: string;
       safetyNotes?: string[];
       citedArticles?: string[];
+      semanticTerms?: string[];
+      highlightCandidates?: LlmHighlightCandidate[];
     };
     return {
       summaryAnswer: typeof parsed.summaryAnswer === 'string' ? parsed.summaryAnswer : null,
@@ -73,12 +84,20 @@ function parseJsonResponse(rawText: string): {
       citedArticles: Array.isArray(parsed.citedArticles)
         ? parsed.citedArticles.filter((s): s is string => typeof s === 'string')
         : [],
+      semanticTerms: Array.isArray(parsed.semanticTerms)
+        ? parsed.semanticTerms.filter((s): s is string => typeof s === 'string').slice(0, 5)
+        : [],
+      highlightCandidates: Array.isArray(parsed.highlightCandidates)
+        ? parsed.highlightCandidates.slice(0, 10)
+        : [],
     };
   } catch {
     return {
       summaryAnswer: cleaned.length > 0 ? cleaned.slice(0, 800) : null,
       safetyNotes: [],
       citedArticles: [],
+      semanticTerms: [],
+      highlightCandidates: [],
     };
   }
 }
@@ -97,13 +116,15 @@ export async function synthesizeWithLlm(
       summaryAnswer: null,
       safetyNotes: [],
       citedArticles: [],
+      semanticTerms: [],
+      highlightCandidates: [],
     };
   }
 
-  const provider = (env.LLM_PROVIDER || 'gemini').toLowerCase();
+  const provider = (env.LLM_PROVIDER || 'openai').toLowerCase();
   const model = env.LLM_MODEL || (provider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash');
   const timeoutMs = Number(env.LLM_TIMEOUT_MS || '15000');
-  const maxTokens = Number(env.LLM_MAX_TOKENS || '700');
+  const maxTokens = Number(env.LLM_MAX_TOKENS || '950');
   const userContent = buildUserContextPayload(userQuery, cards, citations);
 
   const controller = new AbortController();
@@ -137,6 +158,8 @@ export async function synthesizeWithLlm(
           summaryAnswer: null,
           safetyNotes: [],
           citedArticles: [],
+          semanticTerms: [],
+          highlightCandidates: [],
           errorDetail: `LLM upstream HTTP ${resp.status}`,
         };
       }
@@ -171,6 +194,8 @@ export async function synthesizeWithLlm(
           summaryAnswer: null,
           safetyNotes: [],
           citedArticles: [],
+          semanticTerms: [],
+          highlightCandidates: [],
           errorDetail: `LLM upstream HTTP ${resp.status}`,
         };
       }
@@ -186,6 +211,8 @@ export async function synthesizeWithLlm(
       summaryAnswer: parsed.summaryAnswer,
       safetyNotes: parsed.safetyNotes,
       citedArticles: parsed.citedArticles,
+      semanticTerms: parsed.semanticTerms,
+      highlightCandidates: parsed.highlightCandidates,
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
@@ -194,6 +221,8 @@ export async function synthesizeWithLlm(
       summaryAnswer: null,
       safetyNotes: [],
       citedArticles: [],
+      semanticTerms: [],
+      highlightCandidates: [],
       errorDetail: isAbort ? 'LLM API 呼叫逾時' : 'LLM 上游服務暫時異常',
     };
   } finally {

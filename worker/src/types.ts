@@ -132,6 +132,31 @@ export interface ClarificationOption {
   topic: string;
 }
 
+export type HighlightType =
+  | 'keyword'
+  | 'numeric'
+  | 'obligation'
+  | 'prohibition'
+  | 'condition'
+  | 'exception';
+
+export interface RegulationHighlight {
+  articleId: string;
+  text: string;
+  type: HighlightType;
+  reason: string;
+  startOffset: number;
+  endOffset: number;
+}
+
+export interface LlmHighlightCandidate {
+  articleId: string;
+  text: string;
+  context?: string;
+  type: HighlightType;
+  reason: string;
+}
+
 export interface RegulationQueryResponse {
   queryLogId: string | null;
   status: QueryResponseStatus;
@@ -143,6 +168,7 @@ export interface RegulationQueryResponse {
   exceptions: string[];
   safetyNotes: string[];
   citations: RegulationCitation[];
+  highlights: RegulationHighlight[];
   clarificationOptions: ClarificationOption[];
   verificationStatus: VerificationStatus;
   verificationNotes: string[];

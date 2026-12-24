@@ -229,18 +229,29 @@
                 </div>
               </div>
 
-              <div class="row items-center justify-between q-pt-sm" style="border-top: 1px solid #e2e8f0">
+              <div class="row items-center justify-between q-pt-sm q-gutter-xs" style="border-top: 1px solid #e2e8f0">
                 <span class="text-caption text-grey-6 ss-mono">{{ req.pcode }} {{ req.articleNo }}</span>
-                <q-btn
-                  flat
-                  dense
-                  size="sm"
-                  color="primary"
-                  icon-right="open_in_new"
-                  label="官方條文連結"
-                  :href="req.officialUrl"
-                  target="_blank"
-                />
+                <div class="row items-center q-gutter-xs">
+                  <q-btn
+                    flat
+                    dense
+                    size="sm"
+                    color="secondary"
+                    icon="my_location"
+                    label="定位原文"
+                    @click="locateArticle(`${req.pcode}-${req.articleNo.replace(/[^0-9-]/g, '')}`)"
+                  />
+                  <q-btn
+                    flat
+                    dense
+                    size="sm"
+                    color="primary"
+                    icon-right="open_in_new"
+                    label="官方連結"
+                    :href="req.officialUrl"
+                    target="_blank"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -266,8 +277,25 @@
             </div>
           </div>
 
-          <div class="text-body2 text-grey-9 q-mb-md ss-wrap-text" style="white-space: pre-line; line-height: 1.65">
+          <div class="text-body2 text-grey-9 q-mb-sm ss-wrap-text" style="white-space: pre-line; line-height: 1.65">
             {{ queryResult.answer }}
+          </div>
+
+          <!-- Quick Citation Jump Pills -->
+          <div v-if="queryResult.citations.length > 0" class="row items-center q-gutter-xs q-mb-md">
+            <span class="text-caption text-grey-7">法規依據快速定位：</span>
+            <q-chip
+              v-for="cit in queryResult.citations"
+              :key="`jump-${cit.articleId}`"
+              clickable
+              dense
+              outline
+              size="sm"
+              color="primary"
+              icon="my_location"
+              :label="`《${cit.regulationName}》${cit.articleNo}`"
+              @click="locateArticle(cit.articleId)"
+            />
           </div>
 
           <div v-if="queryResult.safetyNotes.length > 0" class="q-pa-sm q-px-md rounded-borders bg-grey-1 q-mb-md">
@@ -277,17 +305,68 @@
             </ul>
           </div>
 
-          <!-- 3. Collapsible Official Regulation Full Text (Collapsed by default!) -->
+          <!-- 3. Official Regulation Full Text with Semantic Highlighting & Controls -->
           <div v-if="queryResult.citations.length > 0" class="q-mb-md">
-            <div class="text-caption text-weight-bold text-grey-8 q-mb-xs">
-              官方法規原文依據（共 {{ queryResult.citations.length }} 條，點擊展開完整原文）
+            <div class="ss-highlight-toolbar q-pa-sm q-px-md q-mb-sm rounded-borders">
+              <div class="row items-center justify-between q-col-gutter-sm">
+                <div class="col-12 col-md-auto row items-center q-gutter-sm">
+                  <span class="text-caption text-weight-bold text-grey-9">
+                    官方法規原文（{{ queryResult.citations.length }} 條 · {{ totalHighlightsCount }} 處標記）
+                  </span>
+                  <q-toggle
+                    v-model="highlightEnabled"
+                    dense
+                    size="sm"
+                    color="primary"
+                    label="智慧標記"
+                  />
+                </div>
+                <div class="col-12 col-md-auto ss-mode-toggle-wrap">
+                  <q-btn-toggle
+                    v-model="highlightMode"
+                    class="ss-mode-toggle"
+                    dense
+                    no-caps
+                    unelevated
+                    size="sm"
+                    toggle-color="primary"
+                    color="white"
+                    text-color="grey-8"
+                    :disable="!highlightEnabled"
+                    :options="[
+                      { label: '全部標記', value: 'all' },
+                      { label: '僅關鍵詞', value: 'keyword' },
+                      { label: '僅重要數值', value: 'numeric' },
+                      { label: '僅安全要求', value: 'important' },
+                      { label: '完整原文', value: 'plain' },
+                    ]"
+                  />
+                </div>
+              </div>
+
+              <!-- 3-Tier Restrained Visual Legend -->
+              <div v-if="highlightEnabled && highlightMode !== 'plain'" class="row items-center q-gutter-md q-mt-xs text-caption text-grey-7">
+                <span class="row items-center q-gutter-xs">
+                  <span class="ss-legend-swatch ss-legend-kw" /> 查詢關鍵詞／同義詞
+                </span>
+                <span class="row items-center q-gutter-xs">
+                  <span class="ss-legend-swatch ss-legend-num" /> 數值與限制條件
+                </span>
+                <span class="row items-center q-gutter-xs">
+                  <span class="ss-legend-text-imp">粗體底線</span> 強制要求／禁止／例外
+                </span>
+              </div>
             </div>
+
             <q-list bordered separator class="rounded-borders">
               <q-expansion-item
                 v-for="cit in queryResult.citations"
+                :id="`article-card-${cit.articleId}`"
                 :key="cit.articleId"
+                v-model="expandedArticles[cit.articleId]"
                 dense-toggle
-                header-class="bg-grey-1"
+                :header-class="focusedArticleId === cit.articleId ? 'bg-teal-1' : 'bg-grey-1'"
+                :class="{ 'ss-article-focused': focusedArticleId === cit.articleId }"
               >
                 <template #header>
                   <q-item-section>
@@ -299,6 +378,12 @@
                         :color="cit.effectiveStatus === 'EFFECTIVE' ? 'positive' : 'negative'"
                         :label="cit.effectiveStatus === 'EFFECTIVE' ? '現行有效' : '尚未生效／非現行'"
                       />
+                      <q-badge
+                        v-if="highlightsForArticle(cit.articleId).length > 0 && highlightEnabled"
+                        outline
+                        color="primary"
+                        :label="`${highlightsForArticle(cit.articleId).length} 處標記`"
+                      />
                     </div>
                     <div class="text-caption text-grey-6">
                       {{ cit.chapter }} · 修正日 {{ cit.modifiedDate || '—' }} · 生效日 {{ cit.effectiveDate || '—' }}
@@ -306,9 +391,12 @@
                   </q-item-section>
                 </template>
                 <div class="q-pa-md bg-white">
-                  <div class="text-body2 text-grey-9 ss-wrap-text" style="white-space: pre-line; line-height: 1.7">
-                    {{ cit.fullText }}
-                  </div>
+                  <HighlightedLegalText
+                    :full-text="cit.fullText"
+                    :highlights="highlightsForArticle(cit.articleId)"
+                    :enabled="highlightEnabled"
+                    :mode="highlightMode"
+                  />
                   <div class="row justify-end q-mt-sm">
                     <q-btn
                       flat
@@ -457,7 +545,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useQuasar } from 'quasar';
 import {
@@ -465,11 +553,14 @@ import {
   type HealthCheckResponse,
   type RawArticleSearchItem,
   type RegulationCategoryItem,
+  type RegulationHighlight,
   type RegulationQueryResponse,
 } from '@/services/regulationApiService';
+import type { HighlightDisplayMode } from '@/utils/highlightSegments';
 import { formatDateTime } from '@/utils/date';
 import PageHeader from '@/components/common/PageHeader.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
+import HighlightedLegalText from '@/components/regulations/HighlightedLegalText.vue';
 
 const $q = useQuasar();
 const route = useRoute();
@@ -484,6 +575,46 @@ const activeTopic = ref<string>('');
 const queryResult = ref<RegulationQueryResponse | null>(null);
 const apiError = ref<string | null>(null);
 const feedbackGiven = ref<'HELPFUL' | 'NOT_HELPFUL' | null>(null);
+
+// Semantic Highlighting & Quick-Locate state
+const highlightEnabled = ref(true);
+const highlightMode = ref<HighlightDisplayMode>('all');
+const expandedArticles = reactive<Record<string, boolean>>({});
+const focusedArticleId = ref<string | null>(null);
+
+const totalHighlightsCount = computed(() => queryResult.value?.highlights?.length ?? 0);
+
+function highlightsForArticle(articleId: string): RegulationHighlight[] {
+  return (queryResult.value?.highlights ?? []).filter((h) => h.articleId === articleId);
+}
+
+function initExpandedForCitations(res: RegulationQueryResponse | null) {
+  Object.keys(expandedArticles).forEach((k) => {
+    delete expandedArticles[k];
+  });
+  focusedArticleId.value = null;
+  if (!res?.citations?.length) return;
+  // Default: expand primary most-relevant article so smart highlights are immediately visible
+  res.citations.forEach((cit, idx) => {
+    expandedArticles[cit.articleId] = idx === 0;
+  });
+}
+
+async function locateArticle(articleId: string) {
+  expandedArticles[articleId] = true;
+  focusedArticleId.value = articleId;
+  await nextTick();
+  const el = document.getElementById(`article-card-${articleId}`);
+  if (el) {
+    const firstMark = highlightEnabled.value ? el.querySelector('mark.ss-hl') : null;
+    (firstMark ?? el).scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  setTimeout(() => {
+    if (focusedArticleId.value === articleId) {
+      focusedArticleId.value = null;
+    }
+  }, 2400);
+}
 
 const rawPcodeFilter = ref('');
 const rawArticles = ref<RawArticleSearchItem[]>([]);
@@ -535,7 +666,9 @@ async function runAiQuery() {
   apiError.value = null;
   feedbackGiven.value = null;
   try {
-    queryResult.value = await regulationApiService.queryRegulations(q);
+    const res = await regulationApiService.queryRegulations(q);
+    queryResult.value = res;
+    initExpandedForCitations(res);
   } catch (err) {
     queryResult.value = null;
     apiError.value = err instanceof Error ? err.message : '查詢發生未預期錯誤';
@@ -649,5 +782,40 @@ watch(
 }
 .ss-error-card {
   border-left: 3px solid #dc2626;
+}
+.ss-highlight-toolbar {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.ss-mode-toggle-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.ss-mode-toggle {
+  flex-wrap: wrap;
+}
+.ss-legend-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 12px;
+  border-radius: 3px;
+}
+.ss-legend-kw {
+  background-color: #dbeafe;
+  border: 1px solid #93c5fd;
+}
+.ss-legend-num {
+  background-color: #fef3c7;
+  border: 1px solid #fcd34d;
+}
+.ss-legend-text-imp {
+  font-weight: 700;
+  color: #0f172a;
+  text-decoration: underline #0f766e 1.5px;
+}
+.ss-article-focused {
+  outline: 2px solid #0f766e;
+  outline-offset: -2px;
+  transition: outline-color 0.3s ease;
 }
 </style>

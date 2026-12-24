@@ -23,7 +23,17 @@ export const REGULATION_SYSTEM_PROMPT = `你是一位台灣營造工程職業安
 {
   "summaryAnswer": "簡潔白話結論，必須明確提及法規名稱、條號與適用條件，不得改寫提供之數值或單位",
   "safetyNotes": ["現場實務安全注意事項1", "現場實務安全注意事項2"],
-  "citedArticles": ["N0060014 第 48 條"]
+  "citedArticles": ["N0060014 第 48 條"],
+  "semanticTerms": ["與本次查詢直接相關的正式法規用語（最多5個）"],
+  "highlightCandidates": [
+    {
+      "articleId": "條文ID（如 N0060014-48，必須來自 OFFICIAL_DATA）",
+      "text": "必須與條文原文逐字完全一致的重點片段（10~60字，僅挑與本次問題真正相關的強制要求、禁止事項、適用條件或例外規定）",
+      "context": "該片段前後數個字以利精準定位",
+      "type": "obligation | prohibition | condition | exception | keyword",
+      "reason": "簡短標記原因"
+    }
+  ]
 }`;
 
 export const STANDARD_DISCLAIMER =

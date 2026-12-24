@@ -12,6 +12,7 @@ import { STANDARD_DISCLAIMER } from '../constants';
 import { detectPromptInjection, sanitizeUserQuery } from '../security';
 import { buildVerifiedRequirementCards, verifyLlmOutput } from './answerVerifier';
 import { synthesizeWithLlm } from './llmClient';
+import { buildVerifiedHighlights } from './semanticHighlighter';
 
 interface QueryUnderstanding {
   originalQuery: string;
@@ -112,7 +113,8 @@ function understandQuery(rawQuery: string, aliases: RegulationAliasRecord[]): Qu
   if (!explicitArticleNo) {
     const mentionsScaffold = /施工架|鷹架|腳手架/.test(rawQuery);
     const hasSpecificScaffold = SPECIFIC_SCAFFOLD_TERMS.some((t) => rawQuery.includes(t));
-    if (mentionsScaffold && !hasSpecificScaffold) {
+    const asksVagueScaffoldNumber = /(?:幾公分|幾公尺|多少|多寬|多高|尺寸)/.test(rawQuery);
+    if (mentionsScaffold && !hasSpecificScaffold && asksVagueScaffoldNumber) {
       ambiguousCategory = 'SCAFFOLD_GENERIC';
     }
 
@@ -299,6 +301,7 @@ export async function executeRegulationQuery(
         exceptions: [],
         safetyNotes: [],
         citations: [],
+        highlights: [],
         clarificationOptions: [],
         verificationStatus: 'NOT_APPLICABLE',
         verificationNotes: [sanitized.error || '輸入驗證失敗'],
@@ -324,6 +327,7 @@ export async function executeRegulationQuery(
         exceptions: [],
         safetyNotes: ['請輸入具體工安設備、作業類型或法規條號（例如：鷹架工作臺寬度、護欄高度、職安法第26條）。'],
         citations: [],
+        highlights: [],
         clarificationOptions: [],
         verificationStatus: 'UNVERIFIED_BLOCKED',
         verificationNotes: ['安全性防護攔截：偵測到潛在 Prompt Injection 或不當指令覆蓋嘗試。'],
@@ -353,6 +357,7 @@ export async function executeRegulationQuery(
           '施工安全規格依部位與作業階段不同而有顯著差異，請先選擇具體規格項目，系統將立即提供精確法規數值與適用條件。',
         ],
         citations: [],
+        highlights: [],
         clarificationOptions: clarification.options,
         verificationStatus: 'NOT_APPLICABLE',
         verificationNotes: ['問題較為籠統，系統依規範提出澄清選項，避免任意猜測數值。'],
@@ -381,6 +386,7 @@ export async function executeRegulationQuery(
           exceptions: [],
           safetyNotes: ['請確認法規名稱與條號是否正確，或改以作業關鍵字（如施工架、護欄、危害告知）查詢。'],
           citations: [],
+          highlights: [],
           clarificationOptions: [],
           verificationStatus: 'UNVERIFIED_BLOCKED',
           verificationNotes: [`查無條號：第 ${u.explicitArticleNo} 條`],
@@ -403,6 +409,12 @@ export async function executeRegulationQuery(
 
     // If ALL explicitly requested articles are NOT_YET_EFFECTIVE / ABOLISHED, return honest warning without treating as effective!
     if (exactArts.every((a) => a.effective_status !== 'EFFECTIVE')) {
+      const previewCitations = exactArts.map(toCitation);
+      const previewHighlights = buildVerifiedHighlights({
+        citations: previewCitations,
+        keyRequirements: [],
+        semanticTerms: u.keywords.map((kw) => ({ term: kw, reason: '查詢相關關鍵詞' })),
+      });
       return finalize(
         {
           status: 'answered',
@@ -413,7 +425,8 @@ export async function executeRegulationQuery(
           applicableConditions: ['本條文目前尚未生效或非現行有效版本，不適用現行現場強制裁罰基準。'],
           exceptions: [],
           safetyNotes: ['請核對全國法規資料庫最新施行日期公告，現行現場作業仍應依目前生效版本辦理。'],
-          citations: exactArts.map(toCitation),
+          citations: previewCitations,
+          highlights: previewHighlights,
           clarificationOptions: [],
           verificationStatus: 'PARTIAL_MANUAL_CHECK',
           verificationNotes: nonEffectiveWarnings,
@@ -494,6 +507,7 @@ export async function executeRegulationQuery(
         exceptions: [],
         safetyNotes: ['系統不會以模型記憶猜測未收錄法規（如勞基法、建築技術規則或企業內部規範）。'],
         citations: [],
+        highlights: [],
         clarificationOptions: [],
         verificationStatus: 'UNVERIFIED_BLOCKED',
         verificationNotes: ['知識庫無相符之現行官方法規條文。'],
@@ -547,6 +561,29 @@ export async function executeRegulationQuery(
       ? 'LLM_SYNTHESIZED'
       : 'RULE_BASED_VERIFIED';
 
+  // Build verified semantic highlights (rule-based numeric + alias/semantic keywords + verified LLM clauses)
+  const semanticTerms: Array<{ term: string; reason: string }> = [
+    ...u.appliedAliases.map((a) => ({
+      term: a.to,
+      reason: `查詢「${a.from}」對應正式法規用語「${a.to}」`,
+    })),
+    ...u.keywords.map((kw) => ({
+      term: kw,
+      reason: `與本次查詢相關之工安關鍵詞「${kw}」`,
+    })),
+    ...(llmResult.semanticTerms || []).map((term) => ({
+      term,
+      reason: `AI 語意辨識相關法規用語「${term}」`,
+    })),
+  ];
+
+  const highlights = buildVerifiedHighlights({
+    citations,
+    keyRequirements,
+    semanticTerms,
+    llmCandidates: llmResult.highlightCandidates,
+  });
+
   return finalize(
     {
       status: 'answered',
@@ -558,6 +595,7 @@ export async function executeRegulationQuery(
       exceptions,
       safetyNotes: [...defaultSafetyNotes, ...aliasNotes],
       citations,
+      highlights,
       clarificationOptions: [],
       verificationStatus: verification.verificationStatus,
       verificationNotes: [...verification.notes, ...nonEffectiveWarnings, ...llmNotice],
