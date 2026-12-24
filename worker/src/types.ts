@@ -4,7 +4,39 @@ export type EffectiveStatus =
   | 'ABOLISHED'
   | 'PENDING_CONFIRMATION';
 
-export type ReviewStatus = 'VERIFIED' | 'PENDING_REVIEW' | 'REJECTED';
+export type ReviewStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'outdated'
+  | 'VERIFIED'
+  | 'PENDING_REVIEW'
+  | 'REJECTED'
+  | 'OUTDATED';
+
+export type NormalizedReviewStatus = 'pending' | 'approved' | 'rejected' | 'outdated';
+
+export type QueryFeedbackType =
+  | 'HELPFUL'
+  | 'NOT_HELPFUL'
+  | 'SUSPECTED_ERROR'
+  | 'MISSING_CONDITION';
+
+export function normalizeReviewStatus(status: string): NormalizedReviewStatus {
+  switch (status) {
+    case 'VERIFIED':
+    case 'approved':
+      return 'approved';
+    case 'REJECTED':
+    case 'rejected':
+      return 'rejected';
+    case 'OUTDATED':
+    case 'outdated':
+      return 'outdated';
+    default:
+      return 'pending';
+  }
+}
 
 export type RequirementOperator = '>=' | '<=' | '>' | '<' | '=' | 'RANGE' | 'REQUIREMENT';
 
@@ -74,11 +106,93 @@ export interface SafetyRequirementRecord {
   verbatim_excerpt: string;
   keywords: string;
   review_status: ReviewStatus;
+  extracted_by?: string;
+  regulation_version?: string;
   verified_by: string | null;
   verified_at: string | null;
+  review_note?: string;
+  updated_at?: string;
   source_type: string;
   official_url?: string;
   effective_status?: EffectiveStatus;
+  article_full_text?: string;
+}
+
+export interface RegulationVersionRecord {
+  id: string;
+  regulation_id: string;
+  pcode: string;
+  regulation_name: string;
+  version_label: string;
+  modified_date: string | null;
+  effective_date: string | null;
+  effective_status: EffectiveStatus;
+  article_count: number;
+  source_url: string;
+  articles_snapshot_json: string;
+  is_active: number;
+  created_at: string;
+  activated_at: string | null;
+  activated_by: string | null;
+}
+
+export interface RegulationArticleDiffItem {
+  articleId: string;
+  articleNo: string;
+  chapter: string;
+  changeType: 'ADDED' | 'MODIFIED' | 'REMOVED';
+  oldTextSnippet?: string;
+  newTextSnippet?: string;
+  effectiveStatus?: EffectiveStatus;
+}
+
+export interface RegulationUpdateDiffRecord {
+  id: string;
+  pcode: string;
+  regulation_name: string;
+  from_version: string;
+  to_version: string;
+  new_modified_date: string | null;
+  new_effective_date: string | null;
+  new_effective_status: EffectiveStatus;
+  source_url: string;
+  added_count: number;
+  modified_count: number;
+  removed_count: number;
+  diff_summary_json: string;
+  affected_requirement_ids_json: string;
+  candidate_articles_json: string;
+  status: 'PENDING_REVIEW' | 'APPLIED' | 'REJECTED' | 'ROLLED_BACK';
+  checked_at: string;
+  checked_by: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string;
+}
+
+export interface QueryLogRecord {
+  id: string;
+  queried_at: string;
+  topic_category: string;
+  anonymized_query: string;
+  retrieved_articles_json: string;
+  retrieval_success: number;
+  clarification_needed: number;
+  evidence_found: number;
+  response_status: string;
+  response_time_ms: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  user_feedback: QueryFeedbackType | null;
+  feedback_note: string;
+  expires_at: string;
+}
+
+export interface TokenUsageInfo {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
 }
 
 export interface RegulationAliasRecord {
@@ -175,6 +289,14 @@ export interface RegulationQueryResponse {
   knowledgeBaseVersion: string;
   lastSyncedAt: string | null;
   responseTime: number;
+  tokenUsage?: TokenUsageInfo;
+  ragLayers?: {
+    detectedTopic: string;
+    workType: string | null;
+    equipmentName: string | null;
+    prioritizedPcodes: string[];
+    expandedRetrieval: boolean;
+  };
   disclaimer: string;
 }
 
@@ -202,4 +324,6 @@ export interface WorkerEnv {
   MAX_QUERY_LENGTH?: string;
   RATE_LIMIT_MAX_REQUESTS?: string;
   RATE_LIMIT_WINDOW_SEC?: string;
+  ADMIN_API_TOKEN?: string;
+  QUERY_LOG_RETENTION_DAYS?: string;
 }

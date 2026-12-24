@@ -99,9 +99,72 @@ export function buildCorsHeaders(origin: string | null, allowedOriginsRaw?: stri
 
   return {
     'Access-Control-Allow-Origin': allowOrigin,
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-SafeSite-Client',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-SafeSite-Client',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Real server-side admin authentication backed by Cloudflare Worker Secret `ADMIN_API_TOKEN`.
+ * Fail-closed: if ADMIN_API_TOKEN is not configured on the Worker, all admin mutations are denied (503).
+ * Never trusts frontend role headers or Demo RBAC switches.
+ */
+export function verifyAdminAuth(
+  request: Request,
+  adminApiToken?: string
+): { ok: true; adminIdentity: string } | { ok: false; status: 401 | 503; error: string } {
+  const configuredToken = adminApiToken?.trim();
+  if (!configuredToken) {
+    return {
+      ok: false,
+      status: 503,
+      error: '後端尚未設定 ADMIN_API_TOKEN（請透過 wrangler secret put ADMIN_API_TOKEN 設定），已停用管理員寫入操作。',
+    };
+  }
+
+  const authHeader = request.headers.get('Authorization') || '';
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  const altToken = (request.headers.get('X-Admin-Token') || '').trim();
+  const provided = bearerToken || altToken;
+
+  if (!provided || !timingSafeEqual(provided, configuredToken)) {
+    return {
+      ok: false,
+      status: 401,
+      error: '未授權：請提供有效的後端管理員金鑰（Authorization: Bearer <ADMIN_API_TOKEN>），前端角色切換不具備後端寫入權限。',
+    };
+  }
+
+  const reviewerHeader = (request.headers.get('X-Admin-Reviewer') || '').trim().slice(0, 40);
+  return {
+    ok: true,
+    adminIdentity: reviewerHeader || 'ADMIN_TOKEN_VERIFIED',
+  };
+}
+
+/**
+ * Anonymizes user queries prior to persistence in query_logs:
+ * strips emails, phone numbers, Taiwan National IDs, secret tokens, and truncates length.
+ */
+export function anonymizeQueryForLog(raw: string): string {
+  return raw
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[EMAIL]')
+    .replace(/\b[A-Z][12]\d{8}\b/gi, '[ID]')
+    .replace(/\b(?:09\d{2}-?\d{3}-?\d{3}|0\d-\d{7,8})\b/g, '[PHONE]')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{10,}|Bearer\s+\S+)\b/gi, '[REDACTED_SECRET]')
+    .trim()
+    .slice(0, 120);
 }

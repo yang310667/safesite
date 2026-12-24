@@ -1,8 +1,45 @@
-import type { WorkerEnv } from './types';
+import {
+  normalizeReviewStatus,
+  type NormalizedReviewStatus,
+  type QueryFeedbackType,
+  type SafetyRequirementRecord,
+  type WorkerEnv,
+} from './types';
 import { PRIORITY_TOPICS } from './constants';
-import { buildCorsHeaders, checkRateLimit } from './security';
+import { buildCorsHeaders, checkRateLimit, verifyAdminAuth } from './security';
 import { D1RegulationRepository } from './repositories/regulationRepository';
 import { executeRegulationQuery } from './services/regulationQueryPipeline';
+import { buildVerifiedHighlights } from './services/semanticHighlighter';
+import {
+  activateUpdateDiff,
+  rollbackToVersionSnapshot,
+  stageRegulationUpdateDiff,
+  type RegulationUpdateCandidateInput,
+} from './services/versionGovernanceService';
+
+const VALID_FEEDBACK = new Set<QueryFeedbackType>([
+  'HELPFUL',
+  'NOT_HELPFUL',
+  'SUSPECTED_ERROR',
+  'MISSING_CONDITION',
+]);
+
+const VALID_REVIEW_STATUS = new Set<NormalizedReviewStatus>([
+  'pending',
+  'approved',
+  'rejected',
+  'outdated',
+]);
+
+const VALID_OPERATORS = new Set<SafetyRequirementRecord['operator']>([
+  '>=',
+  '<=',
+  '>',
+  '<',
+  '=',
+  'RANGE',
+  'REQUIREMENT',
+]);
 
 function jsonResponse(
   body: unknown,
@@ -33,17 +70,24 @@ export default {
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
 
     try {
+      // =====================================================================
+      // PUBLIC READ-ONLY ENDPOINTS
+      // =====================================================================
+
       // 1. GET /api/health
       if (request.method === 'GET' && pathname === '/api/health') {
-        const regulations = await repo.getRegulations();
-        const verifiedReqs = await repo.getVerifiedRequirements();
+        const [regulations, verifiedReqs] = await Promise.all([
+          repo.getRegulations(),
+          repo.getVerifiedRequirements(),
+        ]);
         return jsonResponse(
           {
             status: 'ok',
             service: 'safesite-regulation-worker',
             environment: env.ENVIRONMENT || 'development',
             llmConfigured: Boolean(env.LLM_API_KEY?.trim()),
-            llmProvider: env.LLM_PROVIDER || 'gemini',
+            adminAuthConfigured: Boolean(env.ADMIN_API_TOKEN?.trim()),
+            llmProvider: env.LLM_PROVIDER || 'openai',
             regulationsCount: regulations.length,
             verifiedRequirementsCount: verifiedReqs.length,
             regulations: regulations.map((r) => ({
@@ -51,6 +95,7 @@ export default {
               name: r.name,
               modifiedDate: r.modified_date,
               effectiveDate: r.effective_date,
+              versionLabel: r.version_label,
               effectiveStatus: r.effective_status,
               lastSyncedAt: r.last_synced_at,
             })),
@@ -81,6 +126,7 @@ export default {
               name: r.name,
               modifiedDate: r.modified_date,
               effectiveDate: r.effective_date,
+              versionLabel: r.version_label,
               effectiveStatus: r.effective_status,
               officialUrl: r.official_url,
               lastSyncedAt: r.last_synced_at,
@@ -91,7 +137,118 @@ export default {
         );
       }
 
-      // 3. GET /api/regulations/search?q=...&topic=...&pcode=...
+      // 3. GET /api/kb/overview (Live D1 Knowledge Base Inventory — zero hardcoded stats)
+      if (request.method === 'GET' && pathname === '/api/kb/overview') {
+        const overview = await repo.getKbOverview();
+        const latestSync = overview.regulations
+          .map((r) => r.lastSyncedAt)
+          .sort()
+          .reverse()[0] ?? null;
+        return jsonResponse(
+          {
+            ...overview,
+            lastUpdatedAt: latestSync,
+            officialSources: [
+              { name: '全國法規資料庫（法務部）', url: 'https://law.moj.gov.tw/' },
+              { name: '政府資料開放平臺 18289（法律 XML）', url: 'https://data.gov.tw/dataset/18289' },
+              { name: '政府資料開放平臺 18290（命令 XML）', url: 'https://data.gov.tw/dataset/18290' },
+            ],
+          },
+          200,
+          corsHeaders
+        );
+      }
+
+      // 4. GET /api/kb/chapters?pcode=N0060014
+      if (request.method === 'GET' && pathname === '/api/kb/chapters') {
+        const pcode = (url.searchParams.get('pcode') || '').trim();
+        if (!pcode) {
+          return jsonResponse({ error: '請提供法規代碼 pcode' }, 400, corsHeaders);
+        }
+        const chapters = await repo.getChapters(pcode);
+        return jsonResponse({ pcode, chapters }, 200, corsHeaders);
+      }
+
+      // 5. GET /api/kb/articles?pcode=...&chapter=...&q=...&articleNo=...&limit=...&offset=...
+      //    Supports browsing & deterministic numeric/keyword highlighting WITHOUT calling AI!
+      if (request.method === 'GET' && pathname === '/api/kb/articles') {
+        const pcode = (url.searchParams.get('pcode') || '').trim() || undefined;
+        const chapter = (url.searchParams.get('chapter') || '').trim() || undefined;
+        const q = (url.searchParams.get('q') || '').trim() || undefined;
+        const articleNo = (url.searchParams.get('articleNo') || '').trim() || undefined;
+        const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || '20')));
+        const offset = Math.max(0, Number(url.searchParams.get('offset') || '0'));
+
+        const [browseRes, aliases] = await Promise.all([
+          repo.browseArticles({ pcode, chapter, q, articleNo, limit, offset }),
+          q ? repo.getAliases() : Promise.resolve([]),
+        ]);
+
+        const semanticTerms: Array<{ term: string; reason: string }> = [];
+        if (q) {
+          for (const tok of q.split(/\s+/).filter((t) => t.length >= 2)) {
+            semanticTerms.push({ term: tok, reason: `知識庫檢索關鍵詞「${tok}」` });
+          }
+          for (const al of aliases) {
+            if (q.includes(al.colloquial_term)) {
+              semanticTerms.push({
+                term: al.official_term,
+                reason: `「${al.colloquial_term}」對應正式法規用語「${al.official_term}」`,
+              });
+            }
+          }
+        }
+
+        const articles = browseRes.articles.map((a) => {
+          const highlights = buildVerifiedHighlights({
+            citations: [
+              {
+                articleId: a.id,
+                pcode: a.pcode,
+                regulationName: a.regulation_name || a.pcode,
+                chapter: a.chapter,
+                articleNo: a.article_no,
+                fullText: a.full_text,
+                officialUrl: a.official_url,
+                modifiedDate: a.modified_date ?? null,
+                effectiveDate: a.effective_date ?? null,
+                effectiveStatus: a.effective_status,
+                sourceType: 'NATIONAL_LAW',
+              },
+            ],
+            keyRequirements: [],
+            semanticTerms,
+          });
+          return {
+            id: a.id,
+            pcode: a.pcode,
+            regulationName: a.regulation_name || a.pcode,
+            chapter: a.chapter,
+            articleNo: a.article_no,
+            articleNoNormalized: a.article_no_normalized,
+            fullText: a.full_text,
+            topicTags: JSON.parse(a.topic_tags || '[]'),
+            officialUrl: a.official_url,
+            modifiedDate: a.modified_date ?? null,
+            effectiveDate: a.effective_date ?? null,
+            effectiveStatus: a.effective_status,
+            highlights,
+          };
+        });
+
+        return jsonResponse(
+          {
+            total: browseRes.total,
+            limit,
+            offset,
+            articles,
+          },
+          200,
+          corsHeaders
+        );
+      }
+
+      // 6. GET /api/regulations/search?q=...&topic=...&pcode=...
       if (request.method === 'GET' && pathname === '/api/regulations/search') {
         const q = (url.searchParams.get('q') || '').trim();
         const topic = (url.searchParams.get('topic') || '').trim() || undefined;
@@ -132,7 +289,7 @@ export default {
         );
       }
 
-      // 4. GET /api/regulations/articles/:id
+      // 7. GET /api/regulations/articles/:id
       if (request.method === 'GET' && pathname.startsWith('/api/regulations/articles/')) {
         const id = decodeURIComponent(pathname.replace('/api/regulations/articles/', ''));
         if (!id) {
@@ -144,6 +301,26 @@ export default {
         }
         const allReqs = await repo.getVerifiedRequirements();
         const relatedRequirements = allReqs.filter((r) => r.article_id === article.id);
+        const highlights = buildVerifiedHighlights({
+          citations: [
+            {
+              articleId: article.id,
+              pcode: article.pcode,
+              regulationName: article.regulation_name || article.pcode,
+              chapter: article.chapter,
+              articleNo: article.article_no,
+              fullText: article.full_text,
+              officialUrl: article.official_url,
+              modifiedDate: article.modified_date ?? null,
+              effectiveDate: article.effective_date ?? null,
+              effectiveStatus: article.effective_status,
+              sourceType: 'NATIONAL_LAW',
+            },
+          ],
+          keyRequirements: [],
+          semanticTerms: [],
+        });
+
         return jsonResponse(
           {
             article: {
@@ -160,6 +337,7 @@ export default {
               effectiveDate: article.effective_date ?? null,
               effectiveStatus: article.effective_status,
             },
+            highlights,
             relatedRequirements,
           },
           200,
@@ -167,7 +345,7 @@ export default {
         );
       }
 
-      // 5. POST /api/regulations/query (Rate-limited)
+      // 8. POST /api/regulations/query (Rate-limited 4-layer RAG)
       if (request.method === 'POST' && pathname === '/api/regulations/query') {
         const clientIp =
           request.headers.get('CF-Connecting-IP') ||
@@ -200,22 +378,310 @@ export default {
         return jsonResponse(result, result.status === 'error' ? 400 : 200, corsHeaders);
       }
 
-      // 6. POST /api/regulations/feedback (Anonymous helpfulness rating)
+      // 9. POST /api/regulations/feedback (4-category anonymous feedback)
       if (request.method === 'POST' && pathname === '/api/regulations/feedback') {
-        let body: { queryLogId?: unknown; feedback?: unknown };
+        let body: { queryLogId?: unknown; feedback?: unknown; note?: unknown };
         try {
-          body = (await request.json()) as { queryLogId?: unknown; feedback?: unknown };
+          body = (await request.json()) as { queryLogId?: unknown; feedback?: unknown; note?: unknown };
         } catch {
           return jsonResponse({ ok: false, error: '無效的 JSON 內容' }, 400, corsHeaders);
         }
         const logId = typeof body.queryLogId === 'string' ? body.queryLogId : '';
         const feedback =
-          body.feedback === 'HELPFUL' || body.feedback === 'NOT_HELPFUL' ? body.feedback : null;
+          typeof body.feedback === 'string' && VALID_FEEDBACK.has(body.feedback as QueryFeedbackType)
+            ? (body.feedback as QueryFeedbackType)
+            : null;
+        const note = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
         if (!logId || !feedback) {
-          return jsonResponse({ ok: false, error: '缺少 queryLogId 或 feedback 欄位' }, 400, corsHeaders);
+          return jsonResponse(
+            { ok: false, error: '缺少有效之 queryLogId 或 feedback 欄位（HELPFUL | NOT_HELPFUL | SUSPECTED_ERROR | MISSING_CONDITION）' },
+            400,
+            corsHeaders
+          );
         }
-        const updated = await repo.updateQueryFeedback(logId, feedback);
+        const updated = await repo.updateQueryFeedback(logId, feedback, note);
         return jsonResponse({ ok: updated }, updated ? 200 : 404, corsHeaders);
+      }
+
+      // =====================================================================
+      // ADMIN-AUTHENTICATED GOVERNANCE ENDPOINTS
+      // Strictly verified via Cloudflare Secret `ADMIN_API_TOKEN` (NEVER frontend role!)
+      // =====================================================================
+      if (pathname.startsWith('/api/admin/')) {
+        const auth = verifyAdminAuth(request, env.ADMIN_API_TOKEN);
+        if (!auth.ok) {
+          return jsonResponse({ ok: false, error: auth.error }, auth.status, corsHeaders);
+        }
+
+        // 10. GET /api/admin/auth/verify
+        if (request.method === 'GET' && pathname === '/api/admin/auth/verify') {
+          return jsonResponse(
+            { ok: true, adminIdentity: auth.adminIdentity, verifiedAt: new Date().toISOString() },
+            200,
+            corsHeaders
+          );
+        }
+
+        // 11. GET /api/admin/requirements?status=...&pcode=...
+        if (request.method === 'GET' && pathname === '/api/admin/requirements') {
+          const status = (url.searchParams.get('status') || 'all').trim();
+          const pcode = (url.searchParams.get('pcode') || '').trim() || undefined;
+          const rows = await repo.listRequirementsForAdmin({ status, pcode });
+          return jsonResponse(
+            {
+              total: rows.length,
+              requirements: rows.map((r) => ({
+                id: r.id,
+                regulationId: r.regulation_id,
+                pcode: r.pcode,
+                regulationName: r.regulation_name || r.pcode,
+                regulationVersion: r.regulation_version || '',
+                articleId: r.article_id,
+                articleNo: r.article_no,
+                paragraphRef: r.paragraph_ref,
+                topic: r.topic,
+                workType: r.work_type,
+                equipmentType: r.equipment_type,
+                requirementItem: r.requirement_item,
+                operator: r.operator,
+                numericValue: r.numeric_value,
+                numericValueMax: r.numeric_value_max,
+                unit: r.unit,
+                applicableConditions: r.applicable_conditions,
+                exceptions: r.exceptions,
+                verbatimExcerpt: r.verbatim_excerpt,
+                articleFullText: r.article_full_text || '',
+                reviewStatus: normalizeReviewStatus(r.review_status),
+                extractedBy: r.extracted_by || 'HUMAN_CURATED',
+                verifiedBy: r.verified_by,
+                verifiedAt: r.verified_at,
+                reviewNote: r.review_note || '',
+                officialUrl: r.official_url || '',
+                effectiveStatus: r.effective_status || 'EFFECTIVE',
+              })),
+            },
+            200,
+            corsHeaders
+          );
+        }
+
+        // 12. PATCH /api/admin/requirements/:id
+        if (request.method === 'PATCH' && pathname.startsWith('/api/admin/requirements/')) {
+          const id = decodeURIComponent(pathname.replace('/api/admin/requirements/', ''));
+          let body: Record<string, unknown>;
+          try {
+            body = (await request.json()) as Record<string, unknown>;
+          } catch {
+            return jsonResponse({ ok: false, error: '無效的 JSON 內容' }, 400, corsHeaders);
+          }
+
+          const rawStatus = typeof body.reviewStatus === 'string' ? body.reviewStatus : '';
+          if (!VALID_REVIEW_STATUS.has(rawStatus as NormalizedReviewStatus)) {
+            return jsonResponse(
+              { ok: false, error: 'reviewStatus 必須為 pending、approved、rejected 或 outdated' },
+              400,
+              corsHeaders
+            );
+          }
+          if (
+            body.operator !== undefined &&
+            !VALID_OPERATORS.has(body.operator as SafetyRequirementRecord['operator'])
+          ) {
+            return jsonResponse({ ok: false, error: '無效的比較運算子 operator' }, 400, corsHeaders);
+          }
+
+          const updated = await repo.updateRequirementReview(id, {
+            requirementItem:
+              typeof body.requirementItem === 'string' ? body.requirementItem.trim() : undefined,
+            operator: body.operator as SafetyRequirementRecord['operator'] | undefined,
+            numericValue:
+              body.numericValue === null
+                ? null
+                : typeof body.numericValue === 'number'
+                  ? body.numericValue
+                  : undefined,
+            numericValueMax:
+              body.numericValueMax === null
+                ? null
+                : typeof body.numericValueMax === 'number'
+                  ? body.numericValueMax
+                  : undefined,
+            unit: typeof body.unit === 'string' ? body.unit.trim() : undefined,
+            applicableConditions:
+              typeof body.applicableConditions === 'string'
+                ? body.applicableConditions.trim()
+                : undefined,
+            exceptions:
+              typeof body.exceptions === 'string' ? body.exceptions.trim() : undefined,
+            reviewStatus: rawStatus as NormalizedReviewStatus,
+            reviewNote:
+              typeof body.reviewNote === 'string' ? body.reviewNote.trim().slice(0, 400) : undefined,
+            verifiedBy:
+              typeof body.reviewerName === 'string' && body.reviewerName.trim()
+                ? body.reviewerName.trim().slice(0, 40)
+                : auth.adminIdentity,
+          });
+
+          if (!updated) {
+            return jsonResponse({ ok: false, error: '找不到指定的安全規範項目' }, 404, corsHeaders);
+          }
+          return jsonResponse(
+            {
+              ok: true,
+              requirement: {
+                id: updated.id,
+                reviewStatus: normalizeReviewStatus(updated.review_status),
+                verifiedBy: updated.verified_by,
+                verifiedAt: updated.verified_at,
+                reviewNote: updated.review_note || '',
+              },
+            },
+            200,
+            corsHeaders
+          );
+        }
+
+        // 13. GET /api/admin/versions (Version snapshots + pending/applied update diffs)
+        if (request.method === 'GET' && pathname === '/api/admin/versions') {
+          const [versions, diffs] = await Promise.all([
+            repo.listVersions(),
+            repo.listUpdateDiffs(),
+          ]);
+          return jsonResponse(
+            {
+              versions: versions.map((v) => ({
+                id: v.id,
+                pcode: v.pcode,
+                regulationName: v.regulation_name,
+                versionLabel: v.version_label,
+                modifiedDate: v.modified_date,
+                effectiveDate: v.effective_date,
+                effectiveStatus: v.effective_status,
+                articleCount: v.article_count,
+                hasRollbackSnapshot: (v.articles_snapshot_json || '[]').length > 10,
+                isActive: v.is_active === 1,
+                createdAt: v.created_at,
+                activatedAt: v.activated_at,
+                activatedBy: v.activated_by,
+              })),
+              diffs: diffs.map((d) => ({
+                id: d.id,
+                pcode: d.pcode,
+                regulationName: d.regulation_name,
+                fromVersion: d.from_version,
+                toVersion: d.to_version,
+                newModifiedDate: d.new_modified_date,
+                newEffectiveDate: d.new_effective_date,
+                newEffectiveStatus: d.new_effective_status,
+                addedCount: d.added_count,
+                modifiedCount: d.modified_count,
+                removedCount: d.removed_count,
+                diffItems: (JSON.parse(d.diff_summary_json || '{}') as { items?: unknown[] }).items ?? [],
+                affectedRequirementIds: JSON.parse(d.affected_requirement_ids_json || '[]'),
+                status: d.status,
+                checkedAt: d.checked_at,
+                checkedBy: d.checked_by,
+                reviewedBy: d.reviewed_by,
+                reviewedAt: d.reviewed_at,
+                reviewNote: d.review_note,
+              })),
+            },
+            200,
+            corsHeaders
+          );
+        }
+
+        // 14. POST /api/admin/updates/check (Stage official XML diff — NEVER auto-activates!)
+        if (request.method === 'POST' && pathname === '/api/admin/updates/check') {
+          let body: Partial<RegulationUpdateCandidateInput>;
+          try {
+            body = (await request.json()) as Partial<RegulationUpdateCandidateInput>;
+          } catch {
+            return jsonResponse({ ok: false, error: '無效的 JSON 內容' }, 400, corsHeaders);
+          }
+
+          if (!body.pcode || !body.toVersion || !Array.isArray(body.articles)) {
+            return jsonResponse(
+              { ok: false, error: '請提供 pcode、toVersion 與 official XML 解析後之 articles 陣列' },
+              400,
+              corsHeaders
+            );
+          }
+
+          const staged = await stageRegulationUpdateDiff(repo, {
+            pcode: body.pcode,
+            toVersion: body.toVersion,
+            newModifiedDate: body.newModifiedDate ?? null,
+            newEffectiveDate: body.newEffectiveDate ?? null,
+            newEffectiveStatus: body.newEffectiveStatus ?? 'PENDING_CONFIRMATION',
+            sourceUrl: body.sourceUrl,
+            articles: body.articles,
+            checkedBy: body.checkedBy || auth.adminIdentity,
+          });
+          return jsonResponse({ ok: true, ...staged }, 201, corsHeaders);
+        }
+
+        // 15. POST /api/admin/updates/:diffId/activate (Human-approved activation + snapshot + outdated marking)
+        if (
+          request.method === 'POST' &&
+          pathname.startsWith('/api/admin/updates/') &&
+          pathname.endsWith('/activate')
+        ) {
+          const diffId = decodeURIComponent(
+            pathname.replace('/api/admin/updates/', '').replace('/activate', '')
+          );
+          let reviewNote = '';
+          try {
+            const b = (await request.json()) as { reviewNote?: string };
+            reviewNote = typeof b.reviewNote === 'string' ? b.reviewNote : '';
+          } catch {
+            // optional body
+          }
+          const result = await activateUpdateDiff(repo, diffId, auth.adminIdentity, reviewNote);
+          return jsonResponse({ ok: true, ...result }, 200, corsHeaders);
+        }
+
+        // 16. POST /api/admin/updates/:diffId/reject
+        if (
+          request.method === 'POST' &&
+          pathname.startsWith('/api/admin/updates/') &&
+          pathname.endsWith('/reject')
+        ) {
+          const diffId = decodeURIComponent(
+            pathname.replace('/api/admin/updates/', '').replace('/reject', '')
+          );
+          let reviewNote = '管理員退回本次版本更新差異';
+          try {
+            const b = (await request.json()) as { reviewNote?: string };
+            if (typeof b.reviewNote === 'string' && b.reviewNote.trim()) {
+              reviewNote = b.reviewNote.trim();
+            }
+          } catch {
+            // optional
+          }
+          const ok = await repo.updateDiffStatus(diffId, 'REJECTED', auth.adminIdentity, reviewNote);
+          return jsonResponse({ ok }, ok ? 200 : 404, corsHeaders);
+        }
+
+        // 17. POST /api/admin/versions/:versionId/rollback
+        if (
+          request.method === 'POST' &&
+          pathname.startsWith('/api/admin/versions/') &&
+          pathname.endsWith('/rollback')
+        ) {
+          const versionId = decodeURIComponent(
+            pathname.replace('/api/admin/versions/', '').replace('/rollback', '')
+          );
+          const restored = await rollbackToVersionSnapshot(repo, versionId, auth.adminIdentity);
+          return jsonResponse({ ok: true, ...restored }, 200, corsHeaders);
+        }
+
+        // 18. GET /api/admin/query-logs (Anonymized query & feedback collection inspection)
+        if (request.method === 'GET' && pathname === '/api/admin/query-logs') {
+          const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || '40')));
+          const logs = await repo.listRecentQueryLogs(limit);
+          return jsonResponse({ total: logs.length, logs }, 200, corsHeaders);
+        }
       }
 
       return jsonResponse({ error: 'Not Found' }, 404, corsHeaders);
@@ -230,6 +696,20 @@ export default {
         500,
         corsHeaders
       );
+    }
+  },
+
+  /**
+   * Cloudflare Cron Trigger (Weekly Maintenance — Governance Safe):
+   * 1. Purges expired anonymous query_logs past retention window (default 90 days).
+   * 2. NEVER auto-activates unverified regulation updates!
+   */
+  async scheduled(_event: unknown, env: WorkerEnv): Promise<void> {
+    const repo = new D1RegulationRepository(env.DB);
+    try {
+      await repo.purgeExpiredQueryLogs();
+    } catch {
+      // Non-fatal scheduled cleanup
     }
   },
 };

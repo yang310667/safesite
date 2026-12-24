@@ -42,39 +42,52 @@ export const STANDARD_DISCLAIMER =
 export const PRIORITY_TOPICS = [
   {
     id: '施工架／鷹架',
-    label: '施工架／鷹架',
-    description: '工作臺寬度、踏板間縫隙、壁連座連接間距、7公尺簽章設計與組配作業',
+    label: '施工架及施工構臺',
+    description: '工作臺寬度、踏板間縫隙、壁連座連接間距、7公尺簽章設計、組配作業與施工構臺',
     sampleQuery: '鷹架工作臺需要多寬？',
+    priorityPcodes: ['N0060014', 'N0060009'],
   },
   {
     id: '高處作業與墜落防護',
-    label: '高處作業與墜落防護',
+    label: '高處作業及墜落防護',
     description: '高度2公尺防墜設備、全身背負式安全帶、安全網攔截高度、安全母索強度與易踏穿屋頂',
     sampleQuery: '高處作業有哪些防護要求？',
+    priorityPcodes: ['N0060014', 'N0060009'],
   },
   {
     id: '護欄與開口防護',
     label: '護欄與開口防護',
     description: '上欄杆高度、中欄杆開口距離、腳趾板高度、75公斤強度、護欄前方淨空與開口護蓋',
     sampleQuery: '護欄有什麼規格限制？',
+    priorityPcodes: ['N0060014', 'N0060009'],
   },
   {
     id: '梯具與工作臺',
-    label: '梯具與工作臺',
-    description: '1.5公尺安全上下設備、移動梯寬度、合梯75度夾角與禁止站立頂板規範',
+    label: '梯具與施工通道',
+    description: '1.5公尺安全上下設備、移動梯寬度、合梯75度夾角、固定梯淨距、通道傾斜與工作階梯',
     sampleQuery: '合梯使用有什麼角度與安全規定？',
+    priorityPcodes: ['N0060009', 'N0060014'],
   },
   {
     id: '承攬管理',
     label: '承攬管理',
     description: '原事業單位連帶責任、共同作業協議組織、工作場所負責人與進場管制',
     sampleQuery: '共同作業時原事業單位應採取哪些承攬管理措施？',
+    priorityPcodes: ['N0060001', 'N0060014'],
   },
   {
     id: '危害告知',
     label: '危害告知',
     description: '職安法第26條交付承攬事前風險評估、工作環境與危害因素告知及再承攬義務',
     sampleQuery: '承攬商進場前需要進行哪些危害告知？',
+    priorityPcodes: ['N0060001', 'N0060014'],
+  },
+  {
+    id: '一般職安管理',
+    label: '一般職安管理',
+    description: '安全衛生工作守則訂定備查、教育訓練、職安管理計畫與一般雇主安全責任',
+    sampleQuery: '雇主訂定安全衛生工作守則需要經過什麼程序？',
+    priorityPcodes: ['N0060001', 'N0060009'],
   },
 ] as const;
 

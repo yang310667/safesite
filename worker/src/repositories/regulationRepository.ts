@@ -1,10 +1,55 @@
 import type {
   D1DatabaseLike,
+  NormalizedReviewStatus,
+  QueryFeedbackType,
+  QueryLogRecord,
   RegulationAliasRecord,
   RegulationArticleRecord,
   RegulationRecord,
+  RegulationUpdateDiffRecord,
+  RegulationVersionRecord,
   SafetyRequirementRecord,
 } from '../types';
+
+export interface KbOverviewRegulationItem {
+  id: string;
+  pcode: string;
+  name: string;
+  category: string;
+  sourceType: string;
+  officialUrl: string;
+  modifiedDate: string | null;
+  effectiveDate: string | null;
+  effectiveNote: string;
+  versionLabel: string;
+  effectiveStatus: RegulationRecord['effective_status'];
+  lastSyncedAt: string;
+  totalArticles: number;
+  effectiveArticles: number;
+  futureArticles: number;
+  approvedRequirements: number;
+  pendingRequirements: number;
+  outdatedRequirements: number;
+}
+
+export interface KbChapterSummary {
+  pcode: string;
+  chapter: string;
+  articleCount: number;
+}
+
+export interface RequirementUpdateInput {
+  requirementItem?: string;
+  operator?: SafetyRequirementRecord['operator'];
+  numericValue?: number | null;
+  numericValueMax?: number | null;
+  unit?: string;
+  applicableConditions?: string;
+  exceptions?: string;
+  reviewStatus: NormalizedReviewStatus;
+  reviewNote?: string;
+  verifiedBy: string;
+}
 
 export interface RegulationDataStore {
   getRegulations(): Promise<RegulationRecord[]>;
@@ -12,19 +57,104 @@ export interface RegulationDataStore {
   getArticleById(id: string): Promise<RegulationArticleRecord | null>;
   findArticlesByNumber(articleNoNormalized: string, pcode?: string): Promise<RegulationArticleRecord[]>;
   getVerifiedRequirements(): Promise<SafetyRequirementRecord[]>;
-  searchArticles(keywords: string[], topic?: string, pcode?: string, limit?: number): Promise<RegulationArticleRecord[]>;
+  searchArticles(
+    keywords: string[],
+    topic?: string,
+    pcode?: string,
+    limit?: number
+  ): Promise<RegulationArticleRecord[]>;
   getTopicCounts(): Promise<Record<string, number>>;
   insertQueryLog(log: {
     id: string;
     queriedAt: string;
     topicCategory: string;
+    anonymizedQuery?: string;
+    retrievedArticles?: string[];
     retrievalSuccess: boolean;
     clarificationNeeded: boolean;
     evidenceFound: boolean;
     responseStatus: string;
     responseTimeMs: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+    expiresAt?: string;
   }): Promise<void>;
-  updateQueryFeedback(logId: string, feedback: 'HELPFUL' | 'NOT_HELPFUL'): Promise<boolean>;
+  updateQueryFeedback(
+    logId: string,
+    feedback: QueryFeedbackType,
+    feedbackNote?: string
+  ): Promise<boolean>;
+
+  // Day 4 Knowledge Base Browse & Governance methods (optional for lightweight mocks, full in D1)
+  getKbOverview?(): Promise<{
+    regulations: KbOverviewRegulationItem[];
+    requirementCounts: Record<NormalizedReviewStatus, number>;
+    totalArticles: number;
+    effectiveArticles: number;
+    futureArticles: number;
+    aliasCount: number;
+  }>;
+  getChapters?(pcode: string): Promise<KbChapterSummary[]>;
+  browseArticles?(params: {
+    pcode?: string;
+    chapter?: string;
+    q?: string;
+    articleNo?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ articles: RegulationArticleRecord[]; total: number }>;
+  getAllArticlesForPcode?(pcode: string): Promise<RegulationArticleRecord[]>;
+  listRequirementsForAdmin?(params?: {
+    status?: string;
+    pcode?: string;
+  }): Promise<SafetyRequirementRecord[]>;
+  updateRequirementReview?(
+    id: string,
+    input: RequirementUpdateInput
+  ): Promise<SafetyRequirementRecord | null>;
+  markRequirementsOutdatedByArticleIds?(
+    articleIds: string[],
+    reason: string
+  ): Promise<number>;
+  listVersions?(pcode?: string): Promise<RegulationVersionRecord[]>;
+  getVersionById?(id: string): Promise<RegulationVersionRecord | null>;
+  saveVersionSnapshot?(snapshot: Omit<RegulationVersionRecord, 'created_at'>): Promise<void>;
+  setActiveVersion?(pcode: string, versionId: string, activatedBy: string): Promise<void>;
+  replaceArticlesForPcode?(
+    pcode: string,
+    regulationMeta: {
+      versionLabel: string;
+      modifiedDate: string | null;
+      effectiveDate: string | null;
+      effectiveStatus: RegulationRecord['effective_status'];
+      lastSyncedAt: string;
+    },
+    articles: Array<{
+      id: string;
+      regulation_id: string;
+      pcode: string;
+      chapter: string;
+      article_no: string;
+      article_no_normalized: string;
+      paragraphs_json: string;
+      full_text: string;
+      topic_tags: string;
+      official_url: string;
+      effective_status: RegulationArticleRecord['effective_status'];
+    }>
+  ): Promise<void>;
+  listUpdateDiffs?(): Promise<RegulationUpdateDiffRecord[]>;
+  getUpdateDiffById?(id: string): Promise<RegulationUpdateDiffRecord | null>;
+  insertUpdateDiff?(diff: RegulationUpdateDiffRecord): Promise<void>;
+  updateDiffStatus?(
+    id: string,
+    status: RegulationUpdateDiffRecord['status'],
+    reviewedBy: string,
+    reviewNote: string
+  ): Promise<boolean>;
+  listRecentQueryLogs?(limit?: number): Promise<QueryLogRecord[]>;
+  purgeExpiredQueryLogs?(): Promise<number>;
 }
 
 export class D1RegulationRepository implements RegulationDataStore {
@@ -93,7 +223,9 @@ export class D1RegulationRepository implements RegulationDataStore {
          FROM safety_requirements sr
          JOIN regulations r ON r.id = sr.regulation_id
          JOIN regulation_articles a ON a.id = sr.article_id
-         WHERE sr.review_status = 'VERIFIED' AND a.effective_status = 'EFFECTIVE' AND r.effective_status = 'EFFECTIVE'`
+         WHERE sr.review_status IN ('approved', 'VERIFIED')
+           AND a.effective_status = 'EFFECTIVE'
+           AND r.effective_status = 'EFFECTIVE'`
       )
       .all<SafetyRequirementRecord>();
     return res.results ?? [];
@@ -103,7 +235,7 @@ export class D1RegulationRepository implements RegulationDataStore {
     keywords: string[],
     topic?: string,
     pcode?: string,
-    limit = 20
+    limit = 30
   ): Promise<RegulationArticleRecord[]> {
     const conditions: string[] = [];
     const bindings: (string | number)[] = [];
@@ -119,7 +251,7 @@ export class D1RegulationRepository implements RegulationDataStore {
       bindings.push(`%${topic}%`);
     }
 
-    const cleanKws = keywords.filter((k) => k.trim().length >= 2).slice(0, 6);
+    const cleanKws = keywords.filter((k) => k.trim().length >= 2).slice(0, 8);
     if (cleanKws.length > 0) {
       const kwClauses = cleanKws.map(() => {
         const idx = paramIdx++;
@@ -170,37 +302,640 @@ export class D1RegulationRepository implements RegulationDataStore {
     id: string;
     queriedAt: string;
     topicCategory: string;
+    anonymizedQuery?: string;
+    retrievedArticles?: string[];
     retrievalSuccess: boolean;
     clarificationNeeded: boolean;
     evidenceFound: boolean;
     responseStatus: string;
     responseTimeMs: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+    expiresAt?: string;
   }): Promise<void> {
+    const expiresAt =
+      log.expiresAt ||
+      new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
     await this.db
       .prepare(
         `INSERT INTO query_logs (
-          id, queried_at, topic_category, retrieval_success,
-          clarification_needed, evidence_found, response_status, response_time_ms
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+          id, queried_at, topic_category, anonymized_query, retrieved_articles_json,
+          retrieval_success, clarification_needed, evidence_found, response_status,
+          response_time_ms, prompt_tokens, completion_tokens, total_tokens, expires_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`
       )
       .bind(
         log.id,
         log.queriedAt,
         log.topicCategory,
+        log.anonymizedQuery ?? '',
+        JSON.stringify(log.retrievedArticles ?? []),
         log.retrievalSuccess ? 1 : 0,
         log.clarificationNeeded ? 1 : 0,
         log.evidenceFound ? 1 : 0,
         log.responseStatus,
-        log.responseTimeMs
+        log.responseTimeMs,
+        log.promptTokens ?? 0,
+        log.completionTokens ?? 0,
+        log.totalTokens ?? 0,
+        expiresAt
       )
       .run();
   }
 
-  async updateQueryFeedback(logId: string, feedback: 'HELPFUL' | 'NOT_HELPFUL'): Promise<boolean> {
+  async updateQueryFeedback(
+    logId: string,
+    feedback: QueryFeedbackType,
+    feedbackNote = ''
+  ): Promise<boolean> {
     const res = await this.db
-      .prepare('UPDATE query_logs SET user_feedback = ?1 WHERE id = ?2')
-      .bind(feedback, logId)
+      .prepare('UPDATE query_logs SET user_feedback = ?1, feedback_note = ?2 WHERE id = ?3')
+      .bind(feedback, feedbackNote.slice(0, 300), logId)
       .run();
     return (res.meta?.changes ?? 0) > 0;
+  }
+
+  async getKbOverview() {
+    const [regRes, artStatsRes, reqStatsRes, aliasRes] = await Promise.all([
+      this.db.prepare('SELECT * FROM regulations ORDER BY pcode ASC').all<RegulationRecord>(),
+      this.db
+        .prepare(
+          `SELECT regulation_id,
+                  COUNT(*) AS total_articles,
+                  SUM(CASE WHEN effective_status = 'EFFECTIVE' THEN 1 ELSE 0 END) AS effective_articles,
+                  SUM(CASE WHEN effective_status = 'NOT_YET_EFFECTIVE' THEN 1 ELSE 0 END) AS future_articles
+           FROM regulation_articles
+           GROUP BY regulation_id`
+        )
+        .all<{
+          regulation_id: string;
+          total_articles: number;
+          effective_articles: number;
+          future_articles: number;
+        }>(),
+      this.db
+        .prepare(
+          `SELECT regulation_id, review_status, COUNT(*) AS cnt
+           FROM safety_requirements
+           GROUP BY regulation_id, review_status`
+        )
+        .all<{ regulation_id: string; review_status: string; cnt: number }>(),
+      this.db.prepare('SELECT COUNT(*) AS cnt FROM regulation_aliases').first<{ cnt: number }>(),
+    ]);
+
+    const artMap = new Map(
+      (artStatsRes.results ?? []).map((r) => [r.regulation_id, r])
+    );
+
+    const requirementCounts: Record<NormalizedReviewStatus, number> = {
+      approved: 0,
+      pending: 0,
+      rejected: 0,
+      outdated: 0,
+    };
+    const perRegReq = new Map<string, Record<NormalizedReviewStatus, number>>();
+
+    for (const row of reqStatsRes.results ?? []) {
+      const norm: NormalizedReviewStatus =
+        row.review_status === 'VERIFIED' || row.review_status === 'approved'
+          ? 'approved'
+          : row.review_status === 'REJECTED' || row.review_status === 'rejected'
+            ? 'rejected'
+            : row.review_status === 'OUTDATED' || row.review_status === 'outdated'
+              ? 'outdated'
+              : 'pending';
+      requirementCounts[norm] += Number(row.cnt || 0);
+      const bucket = perRegReq.get(row.regulation_id) ?? {
+        approved: 0,
+        pending: 0,
+        rejected: 0,
+        outdated: 0,
+      };
+      bucket[norm] += Number(row.cnt || 0);
+      perRegReq.set(row.regulation_id, bucket);
+    }
+
+    let totalArticles = 0;
+    let effectiveArticles = 0;
+    let futureArticles = 0;
+
+    const regulations: KbOverviewRegulationItem[] = (regRes.results ?? []).map((r) => {
+      const st = artMap.get(r.id);
+      const tot = Number(st?.total_articles ?? 0);
+      const eff = Number(st?.effective_articles ?? 0);
+      const fut = Number(st?.future_articles ?? 0);
+      totalArticles += tot;
+      effectiveArticles += eff;
+      futureArticles += fut;
+      const reqB = perRegReq.get(r.id) ?? {
+        approved: 0,
+        pending: 0,
+        rejected: 0,
+        outdated: 0,
+      };
+      return {
+        id: r.id,
+        pcode: r.pcode,
+        name: r.name,
+        category: r.category,
+        sourceType: r.source_type,
+        officialUrl: r.official_url,
+        modifiedDate: r.modified_date,
+        effectiveDate: r.effective_date,
+        effectiveNote: r.effective_note,
+        versionLabel: r.version_label,
+        effectiveStatus: r.effective_status,
+        lastSyncedAt: r.last_synced_at,
+        totalArticles: tot,
+        effectiveArticles: eff,
+        futureArticles: fut,
+        approvedRequirements: reqB.approved,
+        pendingRequirements: reqB.pending,
+        outdatedRequirements: reqB.outdated,
+      };
+    });
+
+    return {
+      regulations,
+      requirementCounts,
+      totalArticles,
+      effectiveArticles,
+      futureArticles,
+      aliasCount: Number(aliasRes?.cnt ?? 0),
+    };
+  }
+
+  async getChapters(pcode: string): Promise<KbChapterSummary[]> {
+    const res = await this.db
+      .prepare(
+        `SELECT pcode, chapter, COUNT(*) AS article_count
+         FROM regulation_articles
+         WHERE pcode = ?1
+         GROUP BY pcode, chapter
+         ORDER BY MIN(rowid) ASC`
+      )
+      .bind(pcode)
+      .all<{ pcode: string; chapter: string; article_count: number }>();
+    return (res.results ?? []).map((r) => ({
+      pcode: r.pcode,
+      chapter: r.chapter || '（未分章節）',
+      articleCount: Number(r.article_count || 0),
+    }));
+  }
+
+  async browseArticles(params: {
+    pcode?: string;
+    chapter?: string;
+    q?: string;
+    articleNo?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ articles: RegulationArticleRecord[]; total: number }> {
+    const conditions: string[] = [];
+    const bindings: (string | number)[] = [];
+    let idx = 1;
+
+    if (params.pcode) {
+      conditions.push(`a.pcode = ?${idx++}`);
+      bindings.push(params.pcode);
+    }
+    if (params.chapter) {
+      conditions.push(`a.chapter = ?${idx++}`);
+      bindings.push(params.chapter);
+    }
+    if (params.articleNo) {
+      const norm = params.articleNo.replace(/[^0-9-]/g, '');
+      conditions.push(`(a.article_no_normalized = ?${idx} OR a.article_no LIKE ?${idx + 1})`);
+      bindings.push(norm, `%${params.articleNo}%`);
+      idx += 2;
+    }
+    if (params.q) {
+      conditions.push(
+        `(a.full_text LIKE ?${idx} OR a.chapter LIKE ?${idx} OR a.article_no LIKE ?${idx} OR r.name LIKE ?${idx})`
+      );
+      bindings.push(`%${params.q}%`);
+      idx += 1;
+    }
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const countRow = await this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM regulation_articles a
+         JOIN regulations r ON r.id = a.regulation_id
+         ${where}`
+      )
+      .bind(...bindings)
+      .first<{ cnt: number }>();
+
+    const limit = Math.min(50, Math.max(1, params.limit ?? 20));
+    const offset = Math.max(0, params.offset ?? 0);
+
+    const listRes = await this.db
+      .prepare(
+        `SELECT a.*, r.name AS regulation_name, r.modified_date, r.effective_date
+         FROM regulation_articles a
+         JOIN regulations r ON r.id = a.regulation_id
+         ${where}
+         ORDER BY a.pcode ASC, a.rowid ASC
+         LIMIT ?${idx} OFFSET ?${idx + 1}`
+      )
+      .bind(...bindings, limit, offset)
+      .all<RegulationArticleRecord>();
+
+    return {
+      articles: listRes.results ?? [],
+      total: Number(countRow?.cnt ?? 0),
+    };
+  }
+
+  async getAllArticlesForPcode(pcode: string): Promise<RegulationArticleRecord[]> {
+    const res = await this.db
+      .prepare(
+        `SELECT a.*, r.name AS regulation_name, r.modified_date, r.effective_date
+         FROM regulation_articles a
+         JOIN regulations r ON r.id = a.regulation_id
+         WHERE a.pcode = ?1
+         ORDER BY a.rowid ASC`
+      )
+      .bind(pcode)
+      .all<RegulationArticleRecord>();
+    return res.results ?? [];
+  }
+
+  async listRequirementsForAdmin(params?: {
+    status?: string;
+    pcode?: string;
+  }): Promise<SafetyRequirementRecord[]> {
+    const conditions: string[] = [];
+    const bindings: string[] = [];
+    let idx = 1;
+
+    if (params?.pcode) {
+      conditions.push(`sr.pcode = ?${idx++}`);
+      bindings.push(params.pcode);
+    }
+    if (params?.status && params.status !== 'all') {
+      if (params.status === 'approved') {
+        conditions.push(`sr.review_status IN ('approved', 'VERIFIED')`);
+      } else if (params.status === 'pending') {
+        conditions.push(`sr.review_status IN ('pending', 'PENDING_REVIEW')`);
+      } else if (params.status === 'rejected') {
+        conditions.push(`sr.review_status IN ('rejected', 'REJECTED')`);
+      } else if (params.status === 'outdated') {
+        conditions.push(`sr.review_status IN ('outdated', 'OUTDATED')`);
+      }
+    }
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const res = await this.db
+      .prepare(
+        `SELECT sr.*,
+                r.name AS regulation_name,
+                a.official_url,
+                a.effective_status,
+                a.full_text AS article_full_text
+         FROM safety_requirements sr
+         JOIN regulations r ON r.id = sr.regulation_id
+         JOIN regulation_articles a ON a.id = sr.article_id
+         ${where}
+         ORDER BY
+           CASE sr.review_status
+             WHEN 'outdated' THEN 0
+             WHEN 'pending' THEN 1
+             WHEN 'PENDING_REVIEW' THEN 1
+             WHEN 'approved' THEN 2
+             WHEN 'VERIFIED' THEN 2
+             ELSE 3
+           END,
+           sr.pcode ASC,
+           sr.article_no ASC`
+      )
+      .bind(...bindings)
+      .all<SafetyRequirementRecord>();
+    return res.results ?? [];
+  }
+
+  async updateRequirementReview(
+    id: string,
+    input: RequirementUpdateInput
+  ): Promise<SafetyRequirementRecord | null> {
+    const existing = await this.db
+      .prepare('SELECT * FROM safety_requirements WHERE id = ?1')
+      .bind(id)
+      .first<SafetyRequirementRecord>();
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    const verifiedBy = input.reviewStatus === 'pending' ? null : input.verifiedBy;
+    const verifiedAt = input.reviewStatus === 'pending' ? null : now;
+
+    await this.db
+      .prepare(
+        `UPDATE safety_requirements
+         SET requirement_item = ?1,
+             operator = ?2,
+             numeric_value = ?3,
+             numeric_value_max = ?4,
+             unit = ?5,
+             applicable_conditions = ?6,
+             exceptions = ?7,
+             review_status = ?8,
+             review_note = ?9,
+             verified_by = ?10,
+             verified_at = ?11,
+             updated_at = ?12
+         WHERE id = ?13`
+      )
+      .bind(
+        input.requirementItem ?? existing.requirement_item,
+        input.operator ?? existing.operator,
+        input.numericValue !== undefined ? input.numericValue : existing.numeric_value,
+        input.numericValueMax !== undefined ? input.numericValueMax : existing.numeric_value_max,
+        input.unit ?? existing.unit,
+        input.applicableConditions ?? existing.applicable_conditions,
+        input.exceptions ?? existing.exceptions,
+        input.reviewStatus,
+        input.reviewNote ?? existing.review_note ?? '',
+        verifiedBy,
+        verifiedAt,
+        now,
+        id
+      )
+      .run();
+
+    const updated = await this.db
+      .prepare(
+        `SELECT sr.*, r.name AS regulation_name, a.official_url, a.effective_status, a.full_text AS article_full_text
+         FROM safety_requirements sr
+         JOIN regulations r ON r.id = sr.regulation_id
+         JOIN regulation_articles a ON a.id = sr.article_id
+         WHERE sr.id = ?1`
+      )
+      .bind(id)
+      .first<SafetyRequirementRecord>();
+    return updated ?? null;
+  }
+
+  async markRequirementsOutdatedByArticleIds(
+    articleIds: string[],
+    reason: string
+  ): Promise<number> {
+    if (articleIds.length === 0) return 0;
+    const now = new Date().toISOString();
+    let changed = 0;
+    for (const artId of articleIds) {
+      const res = await this.db
+        .prepare(
+          `UPDATE safety_requirements
+           SET review_status = 'outdated',
+               review_note = ?1,
+               updated_at = ?2
+           WHERE article_id = ?3`
+        )
+        .bind(reason, now, artId)
+        .run();
+      changed += res.meta?.changes ?? 0;
+    }
+    return changed;
+  }
+
+  async listVersions(pcode?: string): Promise<RegulationVersionRecord[]> {
+    if (pcode) {
+      const res = await this.db
+        .prepare(
+          `SELECT * FROM regulation_versions WHERE pcode = ?1 ORDER BY created_at DESC`
+        )
+        .bind(pcode)
+        .all<RegulationVersionRecord>();
+      return res.results ?? [];
+    }
+    const res = await this.db
+      .prepare(`SELECT * FROM regulation_versions ORDER BY pcode ASC, is_active DESC, created_at DESC`)
+      .all<RegulationVersionRecord>();
+    return res.results ?? [];
+  }
+
+  async getVersionById(id: string): Promise<RegulationVersionRecord | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM regulation_versions WHERE id = ?1')
+      .bind(id)
+      .first<RegulationVersionRecord>();
+    return row ?? null;
+  }
+
+  async saveVersionSnapshot(
+    snapshot: Omit<RegulationVersionRecord, 'created_at'>
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT OR REPLACE INTO regulation_versions (
+          id, regulation_id, pcode, regulation_name, version_label,
+          modified_date, effective_date, effective_status, article_count,
+          source_url, articles_snapshot_json, is_active, created_at, activated_at, activated_by
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`
+      )
+      .bind(
+        snapshot.id,
+        snapshot.regulation_id,
+        snapshot.pcode,
+        snapshot.regulation_name,
+        snapshot.version_label,
+        snapshot.modified_date,
+        snapshot.effective_date,
+        snapshot.effective_status,
+        snapshot.article_count,
+        snapshot.source_url,
+        snapshot.articles_snapshot_json,
+        snapshot.is_active,
+        new Date().toISOString(),
+        snapshot.activated_at,
+        snapshot.activated_by
+      )
+      .run();
+  }
+
+  async setActiveVersion(pcode: string, versionId: string, activatedBy: string): Promise<void> {
+    const now = new Date().toISOString();
+    await this.db
+      .prepare('UPDATE regulation_versions SET is_active = 0 WHERE pcode = ?1')
+      .bind(pcode)
+      .run();
+    await this.db
+      .prepare(
+        `UPDATE regulation_versions
+         SET is_active = 1, activated_at = ?1, activated_by = ?2
+         WHERE id = ?3`
+      )
+      .bind(now, activatedBy, versionId)
+      .run();
+  }
+
+  async replaceArticlesForPcode(
+    pcode: string,
+    regulationMeta: {
+      versionLabel: string;
+      modifiedDate: string | null;
+      effectiveDate: string | null;
+      effectiveStatus: RegulationRecord['effective_status'];
+      lastSyncedAt: string;
+    },
+    articles: Array<{
+      id: string;
+      regulation_id: string;
+      pcode: string;
+      chapter: string;
+      article_no: string;
+      article_no_normalized: string;
+      paragraphs_json: string;
+      full_text: string;
+      topic_tags: string;
+      official_url: string;
+      effective_status: RegulationArticleRecord['effective_status'];
+    }>
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE regulations
+         SET version_label = ?1,
+             modified_date = ?2,
+             effective_date = ?3,
+             effective_status = ?4,
+             last_synced_at = ?5
+         WHERE pcode = ?6`
+      )
+      .bind(
+        regulationMeta.versionLabel,
+        regulationMeta.modifiedDate,
+        regulationMeta.effectiveDate,
+        regulationMeta.effectiveStatus,
+        regulationMeta.lastSyncedAt,
+        pcode
+      )
+      .run();
+
+    // Upsert changed/added articles without cascading deletes of existing safety_requirements
+    const incomingIds = new Set(articles.map((a) => a.id));
+    for (const art of articles) {
+      await this.db
+        .prepare(
+          `INSERT OR REPLACE INTO regulation_articles (
+            id, regulation_id, pcode, chapter, article_no, article_no_normalized,
+            paragraphs_json, full_text, topic_tags, official_url, effective_status
+          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
+        )
+        .bind(
+          art.id,
+          art.regulation_id,
+          art.pcode,
+          art.chapter,
+          art.article_no,
+          art.article_no_normalized,
+          art.paragraphs_json,
+          art.full_text,
+          art.topic_tags,
+          art.official_url,
+          art.effective_status
+        )
+        .run();
+    }
+
+    // Mark removed articles as ABOLISHED rather than destructive cascade delete so audit trails stay intact
+    const existing = await this.getAllArticlesForPcode(pcode);
+    for (const ex of existing) {
+      if (!incomingIds.has(ex.id) && ex.effective_status !== 'ABOLISHED') {
+        await this.db
+          .prepare(`UPDATE regulation_articles SET effective_status = 'ABOLISHED' WHERE id = ?1`)
+          .bind(ex.id)
+          .run();
+      }
+    }
+  }
+
+  async listUpdateDiffs(): Promise<RegulationUpdateDiffRecord[]> {
+    const res = await this.db
+      .prepare('SELECT * FROM regulation_update_diffs ORDER BY checked_at DESC LIMIT 30')
+      .all<RegulationUpdateDiffRecord>();
+    return res.results ?? [];
+  }
+
+  async getUpdateDiffById(id: string): Promise<RegulationUpdateDiffRecord | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM regulation_update_diffs WHERE id = ?1')
+      .bind(id)
+      .first<RegulationUpdateDiffRecord>();
+    return row ?? null;
+  }
+
+  async insertUpdateDiff(diff: RegulationUpdateDiffRecord): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO regulation_update_diffs (
+          id, pcode, regulation_name, from_version, to_version,
+          new_modified_date, new_effective_date, new_effective_status, source_url,
+          added_count, modified_count, removed_count, diff_summary_json,
+          affected_requirement_ids_json, candidate_articles_json, status,
+          checked_at, checked_by, reviewed_by, reviewed_at, review_note
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)`
+      )
+      .bind(
+        diff.id,
+        diff.pcode,
+        diff.regulation_name,
+        diff.from_version,
+        diff.to_version,
+        diff.new_modified_date,
+        diff.new_effective_date,
+        diff.new_effective_status,
+        diff.source_url,
+        diff.added_count,
+        diff.modified_count,
+        diff.removed_count,
+        diff.diff_summary_json,
+        diff.affected_requirement_ids_json,
+        diff.candidate_articles_json,
+        diff.status,
+        diff.checked_at,
+        diff.checked_by,
+        diff.reviewed_by,
+        diff.reviewed_at,
+        diff.review_note
+      )
+      .run();
+  }
+
+  async updateDiffStatus(
+    id: string,
+    status: RegulationUpdateDiffRecord['status'],
+    reviewedBy: string,
+    reviewNote: string
+  ): Promise<boolean> {
+    const res = await this.db
+      .prepare(
+        `UPDATE regulation_update_diffs
+         SET status = ?1, reviewed_by = ?2, reviewed_at = ?3, review_note = ?4
+         WHERE id = ?5`
+      )
+      .bind(status, reviewedBy, new Date().toISOString(), reviewNote, id)
+      .run();
+    return (res.meta?.changes ?? 0) > 0;
+  }
+
+  async listRecentQueryLogs(limit = 50): Promise<QueryLogRecord[]> {
+    const res = await this.db
+      .prepare('SELECT * FROM query_logs ORDER BY queried_at DESC LIMIT ?1')
+      .bind(limit)
+      .all<QueryLogRecord>();
+    return res.results ?? [];
+  }
+
+  async purgeExpiredQueryLogs(): Promise<number> {
+    const now = new Date().toISOString();
+    const res = await this.db
+      .prepare(`DELETE FROM query_logs WHERE expires_at != '' AND expires_at < ?1`)
+      .bind(now)
+      .run();
+    return res.meta?.changes ?? 0;
   }
 }

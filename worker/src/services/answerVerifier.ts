@@ -1,8 +1,9 @@
-import type {
-  KeyRequirementCard,
-  RegulationCitation,
-  SafetyRequirementRecord,
-  VerificationStatus,
+import {
+  normalizeReviewStatus,
+  type KeyRequirementCard,
+  type RegulationCitation,
+  type SafetyRequirementRecord,
+  type VerificationStatus,
 } from '../types';
 import { OPERATOR_LABELS } from '../constants';
 
@@ -32,7 +33,11 @@ export function buildVerifiedRequirementCards(
   requirements: SafetyRequirementRecord[]
 ): KeyRequirementCard[] {
   return requirements
-    .filter((r) => r.review_status === 'VERIFIED' && (r.effective_status ?? 'EFFECTIVE') === 'EFFECTIVE')
+    .filter(
+      (r) =>
+        normalizeReviewStatus(r.review_status) === 'approved' &&
+        (r.effective_status ?? 'EFFECTIVE') === 'EFFECTIVE'
+    )
     .map((r) => ({
       id: r.id,
       requirementItem: r.requirement_item,
@@ -142,7 +147,7 @@ export function verifyLlmOutput(
     };
   }
 
-  // Check 2: Verify primary numeric value from top verified card is not contradicted in summary
+  // Check 2: Verify primary numeric value, unit, and operator direction from top verified card
   if (cards.length > 0 && cards[0].numericValue !== null) {
     const expectedNum = String(cards[0].numericValue);
     const hasNumInText = llmSummary.includes(expectedNum);
@@ -157,9 +162,54 @@ export function verifyLlmOutput(
         notes,
       };
     }
+
+    // Check operator polarity contradiction (e.g., card says <= 3 公分 but LLM writes 以上/大於)
+    const op = cards[0].operator;
+    const baseUnit = cards[0].unit.split('（')[0].trim();
+    if (baseUnit && !llmSummary.includes(baseUnit)) {
+      notes.push(`模型摘要遺漏主規範單位「${baseUnit}」，已回退至系統驗證摘要。`);
+      return {
+        passed: false,
+        verificationStatus: 'VERIFIED_STRUCTURED',
+        safeSummary: deterministicSummary,
+        notes,
+      };
+    }
+    if (op === '<=' && new RegExp(`${expectedNum}\\s*${baseUnit}\\s*以上`).test(llmSummary)) {
+      notes.push(`模型摘要出現比較運算子反向錯誤（規範為「${cards[0].formattedValue}」），已攔截並回退至系統驗證摘要。`);
+      return {
+        passed: false,
+        verificationStatus: 'VERIFIED_STRUCTURED',
+        safeSummary: deterministicSummary,
+        notes,
+      };
+    }
+    if (op === '>=' && new RegExp(`(?:不得大於|不得超過|小於)\\s*${expectedNum}\\s*${baseUnit}`).test(llmSummary)) {
+      notes.push(`模型摘要出現比較運算子反向錯誤（規範為「${cards[0].formattedValue}」），已攔截並回退至系統驗證摘要。`);
+      return {
+        passed: false,
+        verificationStatus: 'VERIFIED_STRUCTURED',
+        safeSummary: deterministicSummary,
+        notes,
+      };
+    }
   }
 
-  // Check 3: Reject unsafe blanket approval language ("可以安心開工" / "現場完全合規")
+  // Check 3: Reject fabricated regulation names outside our 3 official laws
+  const mentionedLaws = [...llmSummary.matchAll(/《([^》]{3,25})》/g)].map((m) => m[1]);
+  const allowedLawNames = new Set(effectiveCitations.map((c) => c.regulationName));
+  const unknownLaws = mentionedLaws.filter((law) => !allowedLawNames.has(law));
+  if (unknownLaws.length > 0) {
+    notes.push(`後端驗證攔截到未檢索之法規名稱（${unknownLaws.join('、')}），已回退至系統驗證摘要。`);
+    return {
+      passed: false,
+      verificationStatus: cards.length > 0 ? 'VERIFIED_STRUCTURED' : 'PARTIAL_MANUAL_CHECK',
+      safeSummary: deterministicSummary,
+      notes,
+    };
+  }
+
+  // Check 4: Reject unsafe blanket approval language ("可以安心開工" / "現場完全合規")
   if (/(?:現場已完全符合法規|保證安全開工|可以直接安全開工)/.test(llmSummary)) {
     notes.push('偵測到過度概括之合規判定語句，已改採保守之系統驗證摘要。');
     return {

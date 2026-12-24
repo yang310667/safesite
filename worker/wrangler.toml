@@ -13,6 +13,12 @@ LLM_MAX_TOKENS = "1050"
 MAX_QUERY_LENGTH = "300"
 RATE_LIMIT_MAX_REQUESTS = "30"
 RATE_LIMIT_WINDOW_SEC = "60"
+QUERY_LOG_RETENTION_DAYS = "90"
+
+# Weekly maintenance cron (Monday 02:00 UTC): purges expired anonymous query logs.
+# Never auto-activates unverified regulation versions.
+[triggers]
+crons = ["0 2 * * 1"]
 
 # Replace database_id after running:
 #   npx wrangler d1 create safesite-regulations

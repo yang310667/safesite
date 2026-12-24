@@ -2,6 +2,7 @@ import type {
   KeyRequirementCard,
   LlmHighlightCandidate,
   RegulationCitation,
+  TokenUsageInfo,
   WorkerEnv,
 } from '../types';
 import { REGULATION_SYSTEM_PROMPT } from '../constants';
@@ -13,8 +14,15 @@ export interface LlmSynthesisResult {
   citedArticles: string[];
   semanticTerms: string[];
   highlightCandidates: LlmHighlightCandidate[];
+  tokenUsage: TokenUsageInfo;
   errorDetail?: string;
 }
+
+const ZERO_TOKENS: TokenUsageInfo = {
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0,
+};
 
 export function buildUserContextPayload(
   userQuery: string,
@@ -118,13 +126,14 @@ export async function synthesizeWithLlm(
       citedArticles: [],
       semanticTerms: [],
       highlightCandidates: [],
+      tokenUsage: ZERO_TOKENS,
     };
   }
 
   const provider = (env.LLM_PROVIDER || 'openai').toLowerCase();
   const model = env.LLM_MODEL || (provider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash');
   const timeoutMs = Number(env.LLM_TIMEOUT_MS || '15000');
-  const maxTokens = Number(env.LLM_MAX_TOKENS || '950');
+  const maxTokens = Number(env.LLM_MAX_TOKENS || '1050');
   const userContent = buildUserContextPayload(userQuery, cards, citations);
 
   const controller = new AbortController();
@@ -132,6 +141,7 @@ export async function synthesizeWithLlm(
 
   try {
     let text = '';
+    let tokenUsage: TokenUsageInfo = { ...ZERO_TOKENS };
 
     if (provider === 'gemini') {
       const base =
@@ -160,13 +170,24 @@ export async function synthesizeWithLlm(
           citedArticles: [],
           semanticTerms: [],
           highlightCandidates: [],
+          tokenUsage: ZERO_TOKENS,
           errorDetail: `LLM upstream HTTP ${resp.status}`,
         };
       }
       const data = (await resp.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          totalTokenCount?: number;
+        };
       };
       text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      tokenUsage = {
+        promptTokens: Number(data.usageMetadata?.promptTokenCount ?? 0),
+        completionTokens: Number(data.usageMetadata?.candidatesTokenCount ?? 0),
+        totalTokens: Number(data.usageMetadata?.totalTokenCount ?? 0),
+      };
     } else {
       // OpenAI / OpenAI-compatible endpoint
       const base = env.LLM_API_BASE_URL?.trim() || 'https://api.openai.com/v1';
@@ -196,13 +217,24 @@ export async function synthesizeWithLlm(
           citedArticles: [],
           semanticTerms: [],
           highlightCandidates: [],
+          tokenUsage: ZERO_TOKENS,
           errorDetail: `LLM upstream HTTP ${resp.status}`,
         };
       }
       const data = (await resp.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+        };
       };
       text = data.choices?.[0]?.message?.content ?? '';
+      tokenUsage = {
+        promptTokens: Number(data.usage?.prompt_tokens ?? 0),
+        completionTokens: Number(data.usage?.completion_tokens ?? 0),
+        totalTokens: Number(data.usage?.total_tokens ?? 0),
+      };
     }
 
     const parsed = parseJsonResponse(text);
@@ -213,6 +245,7 @@ export async function synthesizeWithLlm(
       citedArticles: parsed.citedArticles,
       semanticTerms: parsed.semanticTerms,
       highlightCandidates: parsed.highlightCandidates,
+      tokenUsage,
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
@@ -223,6 +256,7 @@ export async function synthesizeWithLlm(
       citedArticles: [],
       semanticTerms: [],
       highlightCandidates: [],
+      tokenUsage: ZERO_TOKENS,
       errorDetail: isAbort ? 'LLM API 呼叫逾時' : 'LLM 上游服務暫時異常',
     };
   } finally {

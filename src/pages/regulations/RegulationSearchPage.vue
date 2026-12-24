@@ -29,518 +29,572 @@
       </template>
     </PageHeader>
 
-    <!-- Main Professional Search Box -->
-    <div class="ss-card q-pa-md q-mb-md">
-      <div class="row q-col-gutter-sm items-center">
-        <div class="col-12 col-sm">
-          <q-input
-            v-model="queryText"
-            outlined
-            dense
-            clearable
-            bg-color="white"
-            maxlength="300"
-            placeholder="輸入工安規範問題或條號，例如：鷹架工作臺需要多寬？、護欄規格限制、職安法第26條..."
-            @keyup.enter="runSearch"
-          >
-            <template #prepend>
-              <q-icon name="gavel" color="primary" />
-            </template>
-          </q-input>
-        </div>
-        <div class="col-auto">
-          <q-btn
-            unelevated
-            color="primary"
-            icon="search"
-            label="查詢法規"
-            :loading="searching"
-            @click="runSearch"
-          />
-        </div>
-        <div class="col-12 col-md-auto">
-          <q-btn-toggle
-            v-model="searchMode"
-            dense
-            no-caps
-            unelevated
-            toggle-color="secondary"
-            color="grey-2"
-            text-color="grey-8"
-            :options="[
-              { label: '結構化快查', value: 'ai' },
-              { label: '原文全文檢索', value: 'raw' },
-            ]"
-          />
-        </div>
-      </div>
-
-      <!-- Quick FAQ Chips -->
-      <div class="row items-center q-gutter-xs q-mt-sm">
-        <span class="text-caption text-grey-7 q-mr-xs">常見查詢：</span>
-        <q-chip
-          v-for="faq in quickFaqs"
-          :key="faq"
-          clickable
-          dense
-          outline
-          color="primary"
-          size="sm"
-          :label="faq"
-          @click="triggerQuickQuery(faq)"
-        />
-      </div>
+    <!-- Focused 3-Tab Module Switch (No extra sidebar clutter!) -->
+    <div class="ss-card q-px-md q-pt-xs q-mb-md">
+      <q-tabs
+        v-model="activeModuleTab"
+        dense
+        align="left"
+        active-color="primary"
+        indicator-color="primary"
+        class="text-grey-7"
+      >
+        <q-tab name="lookup" icon="gavel" label="AI 法規快查" />
+        <q-tab name="kb" icon="menu_book" label="知識庫總覽與條文" />
+        <q-tab name="governance" icon="admin_panel_settings" label="審核與版本治理（管理員）" />
+      </q-tabs>
     </div>
 
-    <!-- 6 Priority Topic Cards -->
-    <div class="row q-col-gutter-sm q-mb-md">
-      <div v-for="topic in displayTopics" :key="topic.id" class="col-6 col-sm-4 col-lg-2">
-        <div
-          class="ss-card q-pa-sm full-height cursor-pointer ss-topic-card"
-          :class="{ 'ss-topic-active': activeTopic === topic.id }"
-          @click="selectTopic(topic)"
-        >
-          <div class="text-body2 text-weight-bold text-grey-9">{{ topic.label }}</div>
-          <div class="text-caption text-grey-6 q-mt-xs ss-topic-desc">
-            {{ topic.articleCount ? `${topic.articleCount} 條相關 · ${topic.verifiedRequirementCount} 項驗證規範` : topic.sampleQuery }}
+    <KnowledgeBaseBrowserTab
+      v-if="activeModuleTab === 'kb'"
+      :target-article-id="kbTargetArticleId"
+    />
+
+    <RegulationGovernanceTab v-else-if="activeModuleTab === 'governance'" />
+
+    <template v-else>
+      <!-- Main Professional Search Box -->
+      <div class="ss-card q-pa-md q-mb-md">
+        <div class="row q-col-gutter-sm items-center">
+          <div class="col-12 col-sm">
+            <q-input
+              v-model="queryText"
+              outlined
+              dense
+              clearable
+              bg-color="white"
+              maxlength="300"
+              placeholder="輸入工安規範問題或條號，例如：鷹架工作臺需要多寬？、護欄規格限制、職安法第26條..."
+              @keyup.enter="runSearch"
+            >
+              <template #prepend>
+                <q-icon name="gavel" color="primary" />
+              </template>
+            </q-input>
           </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ======================================================= -->
-    <!-- MODE A: STRUCTURED / AI VERIFIED REGULATION LOOKUP      -->
-    <!-- ======================================================= -->
-    <div v-if="searchMode === 'ai'">
-      <div v-if="searching" class="ss-card q-pa-xl text-center">
-        <q-spinner color="primary" size="36px" />
-        <div class="text-body2 text-grey-7 q-mt-sm">正在檢索官方法規資料庫並進行數值與條號驗證...</div>
-      </div>
-
-      <!-- STATE: CLARIFICATION REQUIRED -->
-      <div v-else-if="queryResult?.status === 'clarification_required'" class="ss-card q-pa-md q-mb-md">
-        <div class="row items-center q-gutter-sm q-mb-sm">
-          <q-icon name="help_outline" color="warning" size="22px" />
-          <div class="text-subtitle1 text-weight-bold text-grey-9">請進一步確認您想查詢的規格項目</div>
-        </div>
-        <div class="text-body2 text-grey-8 q-mb-md">{{ queryResult.answer }}</div>
-        <div class="row q-col-gutter-sm">
-          <div v-for="opt in queryResult.clarificationOptions" :key="opt.label" class="col-12 col-sm-6 col-md-4">
+          <div class="col-auto">
             <q-btn
-              outline
-              no-caps
+              unelevated
               color="primary"
-              class="full-width text-left q-py-sm"
-              align="between"
-              icon-right="arrow_forward"
-              :label="opt.label"
-              @click="triggerQuickQuery(opt.suggestedQuery)"
+              icon="search"
+              label="查詢法規"
+              :loading="searching"
+              @click="runSearch"
+            />
+          </div>
+          <div class="col-12 col-md-auto">
+            <q-btn-toggle
+              v-model="searchMode"
+              dense
+              no-caps
+              unelevated
+              toggle-color="secondary"
+              color="grey-2"
+              text-color="grey-8"
+              :options="[
+                { label: '結構化快查', value: 'ai' },
+                { label: '原文全文檢索', value: 'raw' },
+              ]"
             />
           </div>
         </div>
-      </div>
 
-      <!-- STATE: INSUFFICIENT EVIDENCE / REFUSED -->
-      <div v-else-if="queryResult?.status === 'insufficient_evidence'" class="ss-card q-pa-md q-mb-md">
-        <div class="row items-center q-gutter-sm q-mb-sm">
-          <q-icon name="gpp_maybe" color="warning" size="22px" />
-          <div class="text-subtitle1 text-weight-bold text-grey-9">查無足夠現行官方法規依據（已拒絕推測）</div>
-        </div>
-        <div class="text-body2 text-grey-8 q-mb-md" style="white-space: pre-line">
-          {{ queryResult.answer }}
-        </div>
-        <ul v-if="queryResult.safetyNotes.length" class="q-pl-md q-my-sm text-caption text-grey-7">
-          <li v-for="note in queryResult.safetyNotes" :key="note">{{ note }}</li>
-        </ul>
-        <div class="row q-gutter-sm q-mt-md">
-          <q-btn
+        <!-- Quick FAQ Chips -->
+        <div class="row items-center q-gutter-xs q-mt-sm">
+          <span class="text-caption text-grey-7 q-mr-xs">常見查詢：</span>
+          <q-chip
+            v-for="faq in quickFaqs"
+            :key="faq"
+            clickable
+            dense
             outline
             color="primary"
-            icon="open_in_new"
-            label="前往全國法規資料庫官網查閱"
-            href="https://law.moj.gov.tw/"
-            target="_blank"
+            size="sm"
+            :label="faq"
+            @click="triggerQuickQuery(faq)"
           />
         </div>
       </div>
 
-      <!-- STATE: ERROR / BACKEND OFFLINE -->
-      <div v-else-if="queryResult?.status === 'error' || apiError" class="ss-card q-pa-md q-mb-md ss-error-card">
-        <div class="row items-center q-gutter-sm q-mb-sm">
-          <q-icon name="error_outline" color="negative" size="22px" />
-          <div class="text-subtitle1 text-weight-bold text-negative">法規查詢服務目前無法連線或回傳錯誤</div>
+      <!-- 6 Priority Topic Cards -->
+      <div class="row q-col-gutter-sm q-mb-md">
+        <div v-for="topic in displayTopics" :key="topic.id" class="col-6 col-sm-4 col-lg-2">
+          <div
+            class="ss-card q-pa-sm full-height cursor-pointer ss-topic-card"
+            :class="{ 'ss-topic-active': activeTopic === topic.id }"
+            @click="selectTopic(topic)"
+          >
+            <div class="text-body2 text-weight-bold text-grey-9">{{ topic.label }}</div>
+            <div class="text-caption text-grey-6 q-mt-xs ss-topic-desc">
+              {{ topic.articleCount ? `${topic.articleCount} 條相關 · ${topic.verifiedRequirementCount} 項驗證規範` : topic.sampleQuery }}
+            </div>
+          </div>
         </div>
-        <div class="text-body2 text-grey-9 q-mb-sm">
-          {{ queryResult?.answer || apiError }}
-        </div>
-        <div class="text-caption text-grey-7 q-mb-md">
-          本機測試請於 <code>worker/</code> 目錄執行 <code>npm run dev</code>（Port 8787）；線上部署請設定前端環境變數
-          <code>VITE_REGULATION_API_URL</code> 指向已部署之 Cloudflare Worker 網址。
-        </div>
-        <q-btn outline color="primary" icon="refresh" label="重新嘗試查詢" @click="runSearch" />
       </div>
 
-      <!-- STATE: ANSWERED (Structured Value Cards + Conditions + Collapsible Official Text) -->
-      <div v-else-if="queryResult?.status === 'answered'" class="q-gutter-md">
-        <!-- 1. Verified Key Numeric Requirement Cards (Never hide conditions!) -->
-        <div v-if="queryResult.keyRequirements.length > 0" class="row q-col-gutter-md">
-          <div
-            v-for="req in queryResult.keyRequirements"
-            :key="req.id"
-            :class="queryResult.keyRequirements.length === 1 ? 'col-12' : 'col-12 col-lg-6'"
-          >
-            <div class="ss-card q-pa-md full-height ss-req-card">
-              <div class="row items-start justify-between q-col-gutter-sm q-mb-sm">
-                <div class="col">
-                  <div class="text-caption text-grey-7">
-                    {{ req.workType }} · {{ req.equipmentType }}
-                  </div>
-                  <div class="text-subtitle1 text-weight-bold text-grey-9">
-                    {{ req.requirementItem }}
-                  </div>
-                </div>
-                <div class="col-auto">
-                  <q-badge color="positive" label="已驗證規範" />
-                </div>
-              </div>
+      <!-- ======================================================= -->
+      <!-- MODE A: STRUCTURED / AI VERIFIED REGULATION LOOKUP      -->
+      <!-- ======================================================= -->
+      <div v-if="searchMode === 'ai'">
+        <div v-if="searching" class="ss-card q-pa-xl text-center">
+          <q-spinner color="primary" size="36px" />
+          <div class="text-body2 text-grey-7 q-mt-sm">正在檢索官方法規資料庫並進行數值與條號驗證...</div>
+        </div>
 
-              <!-- Big Prominent Core Numeric Value -->
-              <div class="ss-value-hero q-pa-sm q-px-md q-mb-md rounded-borders">
-                <div class="ss-hero-number text-primary">
-                  {{ req.formattedValue }}
-                </div>
-                <div class="text-caption text-grey-7 q-mt-xs">
-                  比較條件：{{ req.operatorLabel }} · 來源：《{{ req.regulationName }}》{{ req.articleNo }}
-                  <span v-if="req.paragraphRef">（{{ req.paragraphRef }}）</span>
-                </div>
-              </div>
-
-              <!-- Mandatory Applicable Conditions & Exceptions (Always visible!) -->
-              <div class="q-mb-sm">
-                <div class="text-caption text-weight-bold text-grey-9">適用條件與情境</div>
-                <div class="text-body2 text-grey-8 q-mt-xs ss-wrap-text">
-                  {{ req.applicableConditions }}
-                </div>
-              </div>
-              <div class="q-mb-sm">
-                <div class="text-caption text-weight-bold text-grey-8">例外與限制條件</div>
-                <div class="text-body2 text-grey-7 q-mt-xs ss-wrap-text">
-                  {{ req.exceptions }}
-                </div>
-              </div>
-
-              <div class="row items-center justify-between q-pt-sm q-gutter-xs" style="border-top: 1px solid #e2e8f0">
-                <span class="text-caption text-grey-6 ss-mono">{{ req.pcode }} {{ req.articleNo }}</span>
-                <div class="row items-center q-gutter-xs">
-                  <q-btn
-                    flat
-                    dense
-                    size="sm"
-                    color="secondary"
-                    icon="my_location"
-                    label="定位原文"
-                    @click="locateArticle(`${req.pcode}-${req.articleNo.replace(/[^0-9-]/g, '')}`)"
-                  />
-                  <q-btn
-                    flat
-                    dense
-                    size="sm"
-                    color="primary"
-                    icon-right="open_in_new"
-                    label="官方連結"
-                    :href="req.officialUrl"
-                    target="_blank"
-                  />
-                </div>
-              </div>
+        <!-- STATE: CLARIFICATION REQUIRED -->
+        <div v-else-if="queryResult?.status === 'clarification_required'" class="ss-card q-pa-md q-mb-md">
+          <div class="row items-center q-gutter-sm q-mb-sm">
+            <q-icon name="help_outline" color="warning" size="22px" />
+            <div class="text-subtitle1 text-weight-bold text-grey-9">請進一步確認您想查詢的規格項目</div>
+          </div>
+          <div class="text-body2 text-grey-8 q-mb-md">{{ queryResult.answer }}</div>
+          <div class="row q-col-gutter-sm">
+            <div v-for="opt in queryResult.clarificationOptions" :key="opt.label" class="col-12 col-sm-6 col-md-4">
+              <q-btn
+                outline
+                no-caps
+                color="primary"
+                class="full-width text-left q-py-sm"
+                align="between"
+                icon-right="arrow_forward"
+                :label="opt.label"
+                @click="triggerQuickQuery(opt.suggestedQuery)"
+              />
             </div>
           </div>
         </div>
 
-        <!-- 2. Concise Plain-Language Answer & Safety Notes -->
-        <div class="ss-card q-pa-md">
-          <div class="row items-center justify-between q-mb-sm q-col-gutter-xs">
-            <div class="col-auto row items-center q-gutter-sm">
-              <div class="ss-section-title">法規重點摘要與注意事項</div>
-              <q-badge
-                outline
-                :color="queryResult.answerMode === 'LLM_SYNTHESIZED' ? 'primary' : 'teal-8'"
-                :label="
-                  queryResult.answerMode === 'LLM_SYNTHESIZED'
-                    ? 'LLM 整理＋後端條文驗證通過'
-                    : '系統規則檢索＋人工驗證資料庫直出'
-                "
-              />
-            </div>
-            <div class="col-auto text-caption text-grey-6 ss-mono">
-              回應 {{ queryResult.responseTime }} ms
-            </div>
+        <!-- STATE: INSUFFICIENT EVIDENCE / REFUSED -->
+        <div v-else-if="queryResult?.status === 'insufficient_evidence'" class="ss-card q-pa-md q-mb-md">
+          <div class="row items-center q-gutter-sm q-mb-sm">
+            <q-icon name="gpp_maybe" color="warning" size="22px" />
+            <div class="text-subtitle1 text-weight-bold text-grey-9">查無足夠現行官方法規依據（已拒絕推測）</div>
           </div>
-
-          <div class="text-body2 text-grey-9 q-mb-sm ss-wrap-text" style="white-space: pre-line; line-height: 1.65">
+          <div class="text-body2 text-grey-8 q-mb-md" style="white-space: pre-line">
             {{ queryResult.answer }}
           </div>
-
-          <!-- Quick Citation Jump Pills -->
-          <div v-if="queryResult.citations.length > 0" class="row items-center q-gutter-xs q-mb-md">
-            <span class="text-caption text-grey-7">法規依據快速定位：</span>
-            <q-chip
-              v-for="cit in queryResult.citations"
-              :key="`jump-${cit.articleId}`"
-              clickable
-              dense
+          <ul v-if="queryResult.safetyNotes.length" class="q-pl-md q-my-sm text-caption text-grey-7">
+            <li v-for="note in queryResult.safetyNotes" :key="note">{{ note }}</li>
+          </ul>
+          <div class="row q-gutter-sm q-mt-md">
+            <q-btn
               outline
-              size="sm"
               color="primary"
-              icon="my_location"
-              :label="`《${cit.regulationName}》${cit.articleNo}`"
-              @click="locateArticle(cit.articleId)"
+              icon="open_in_new"
+              label="前往全國法規資料庫官網查閱"
+              href="https://law.moj.gov.tw/"
+              target="_blank"
             />
           </div>
+        </div>
 
-          <div v-if="queryResult.safetyNotes.length > 0" class="q-pa-sm q-px-md rounded-borders bg-grey-1 q-mb-md">
-            <div class="text-caption text-weight-bold text-grey-8 q-mb-xs">現場安全注意事項</div>
-            <ul class="q-my-none q-pl-md text-body2 text-grey-8">
-              <li v-for="note in queryResult.safetyNotes" :key="note" class="q-mb-xs">{{ note }}</li>
-            </ul>
+        <!-- STATE: ERROR / BACKEND OFFLINE -->
+        <div v-else-if="queryResult?.status === 'error' || apiError" class="ss-card q-pa-md q-mb-md ss-error-card">
+          <div class="row items-center q-gutter-sm q-mb-sm">
+            <q-icon name="error_outline" color="negative" size="22px" />
+            <div class="text-subtitle1 text-weight-bold text-negative">法規查詢服務目前無法連線或回傳錯誤</div>
           </div>
+          <div class="text-body2 text-grey-9 q-mb-sm">
+            {{ queryResult?.answer || apiError }}
+          </div>
+          <div class="text-caption text-grey-7 q-mb-md">
+            本機測試請於 <code>worker/</code> 目錄執行 <code>npm run dev</code>（Port 8787）；線上部署請設定前端環境變數
+            <code>VITE_REGULATION_API_URL</code> 指向已部署之 Cloudflare Worker 網址。
+          </div>
+          <q-btn outline color="primary" icon="refresh" label="重新嘗試查詢" @click="runSearch" />
+        </div>
 
-          <!-- 3. Official Regulation Full Text with Semantic Highlighting & Controls -->
-          <div v-if="queryResult.citations.length > 0" class="q-mb-md">
-            <div class="ss-highlight-toolbar q-pa-sm q-px-md q-mb-sm rounded-borders">
-              <div class="row items-center justify-between q-col-gutter-sm">
-                <div class="col-12 col-md-auto row items-center q-gutter-sm">
-                  <span class="text-caption text-weight-bold text-grey-9">
-                    官方法規原文（{{ queryResult.citations.length }} 條 · {{ totalHighlightsCount }} 處標記）
-                  </span>
-                  <q-toggle
-                    v-model="highlightEnabled"
-                    dense
-                    size="sm"
-                    color="primary"
-                    label="智慧標記"
-                  />
-                </div>
-                <div class="col-12 col-md-auto ss-mode-toggle-wrap">
-                  <q-btn-toggle
-                    v-model="highlightMode"
-                    class="ss-mode-toggle"
-                    dense
-                    no-caps
-                    unelevated
-                    size="sm"
-                    toggle-color="primary"
-                    color="white"
-                    text-color="grey-8"
-                    :disable="!highlightEnabled"
-                    :options="[
-                      { label: '全部標記', value: 'all' },
-                      { label: '僅關鍵詞', value: 'keyword' },
-                      { label: '僅重要數值', value: 'numeric' },
-                      { label: '僅安全要求', value: 'important' },
-                      { label: '完整原文', value: 'plain' },
-                    ]"
-                  />
-                </div>
-              </div>
-
-              <!-- 3-Tier Restrained Visual Legend -->
-              <div v-if="highlightEnabled && highlightMode !== 'plain'" class="row items-center q-gutter-md q-mt-xs text-caption text-grey-7">
-                <span class="row items-center q-gutter-xs">
-                  <span class="ss-legend-swatch ss-legend-kw" /> 查詢關鍵詞／同義詞
-                </span>
-                <span class="row items-center q-gutter-xs">
-                  <span class="ss-legend-swatch ss-legend-num" /> 數值與限制條件
-                </span>
-                <span class="row items-center q-gutter-xs">
-                  <span class="ss-legend-text-imp">粗體底線</span> 強制要求／禁止／例外
-                </span>
-              </div>
-            </div>
-
-            <q-list bordered separator class="rounded-borders">
-              <q-expansion-item
-                v-for="cit in queryResult.citations"
-                :id="`article-card-${cit.articleId}`"
-                :key="cit.articleId"
-                v-model="expandedArticles[cit.articleId]"
-                dense-toggle
-                :header-class="focusedArticleId === cit.articleId ? 'bg-teal-1' : 'bg-grey-1'"
-                :class="{ 'ss-article-focused': focusedArticleId === cit.articleId }"
-              >
-                <template #header>
-                  <q-item-section>
-                    <div class="row items-center q-gutter-xs">
-                      <span class="text-weight-bold text-grey-9">
-                        《{{ cit.regulationName }}》{{ cit.articleNo }}
-                      </span>
-                      <q-badge
-                        :color="cit.effectiveStatus === 'EFFECTIVE' ? 'positive' : 'negative'"
-                        :label="cit.effectiveStatus === 'EFFECTIVE' ? '現行有效' : '尚未生效／非現行'"
-                      />
-                      <q-badge
-                        v-if="highlightsForArticle(cit.articleId).length > 0 && highlightEnabled"
-                        outline
-                        color="primary"
-                        :label="`${highlightsForArticle(cit.articleId).length} 處標記`"
-                      />
+        <!-- STATE: ANSWERED (Structured Value Cards + Conditions + Collapsible Official Text) -->
+        <div v-else-if="queryResult?.status === 'answered'" class="q-gutter-md">
+          <!-- 1. Verified Key Numeric Requirement Cards (Never hide conditions!) -->
+          <div v-if="queryResult.keyRequirements.length > 0" class="row q-col-gutter-md">
+            <div
+              v-for="req in queryResult.keyRequirements"
+              :key="req.id"
+              :class="queryResult.keyRequirements.length === 1 ? 'col-12' : 'col-12 col-lg-6'"
+            >
+              <div class="ss-card q-pa-md full-height ss-req-card">
+                <div class="row items-start justify-between q-col-gutter-sm q-mb-sm">
+                  <div class="col">
+                    <div class="text-caption text-grey-7">
+                      {{ req.workType }} · {{ req.equipmentType }}
                     </div>
-                    <div class="text-caption text-grey-6">
-                      {{ cit.chapter }} · 修正日 {{ cit.modifiedDate || '—' }} · 生效日 {{ cit.effectiveDate || '—' }}
+                    <div class="text-subtitle1 text-weight-bold text-grey-9">
+                      {{ req.requirementItem }}
                     </div>
-                  </q-item-section>
-                </template>
-                <div class="q-pa-md bg-white">
-                  <HighlightedLegalText
-                    :full-text="cit.fullText"
-                    :highlights="highlightsForArticle(cit.articleId)"
-                    :enabled="highlightEnabled"
-                    :mode="highlightMode"
-                  />
-                  <div class="row justify-end q-mt-sm">
+                  </div>
+                  <div class="col-auto">
+                    <q-badge color="positive" label="已驗證規範" />
+                  </div>
+                </div>
+
+                <!-- Big Prominent Core Numeric Value -->
+                <div class="ss-value-hero q-pa-sm q-px-md q-mb-md rounded-borders">
+                  <div class="ss-hero-number text-primary">
+                    {{ req.formattedValue }}
+                  </div>
+                  <div class="text-caption text-grey-7 q-mt-xs">
+                    比較條件：{{ req.operatorLabel }} · 來源：《{{ req.regulationName }}》{{ req.articleNo }}
+                    <span v-if="req.paragraphRef">（{{ req.paragraphRef }}）</span>
+                  </div>
+                </div>
+
+                <!-- Mandatory Applicable Conditions & Exceptions (Always visible!) -->
+                <div class="q-mb-sm">
+                  <div class="text-caption text-weight-bold text-grey-9">適用條件與情境</div>
+                  <div class="text-body2 text-grey-8 q-mt-xs ss-wrap-text">
+                    {{ req.applicableConditions }}
+                  </div>
+                </div>
+                <div class="q-mb-sm">
+                  <div class="text-caption text-weight-bold text-grey-8">例外與限制條件</div>
+                  <div class="text-body2 text-grey-7 q-mt-xs ss-wrap-text">
+                    {{ req.exceptions }}
+                  </div>
+                </div>
+
+                <div class="row items-center justify-between q-pt-sm q-gutter-xs" style="border-top: 1px solid #e2e8f0">
+                  <span class="text-caption text-grey-6 ss-mono">{{ req.pcode }} {{ req.articleNo }}</span>
+                  <div class="row items-center q-gutter-xs">
+                    <q-btn
+                      flat
+                      dense
+                      size="sm"
+                      color="secondary"
+                      icon="my_location"
+                      label="定位原文"
+                      @click="locateArticle(`${req.pcode}-${req.articleNo.replace(/[^0-9-]/g, '')}`)"
+                    />
                     <q-btn
                       flat
                       dense
                       size="sm"
                       color="primary"
                       icon-right="open_in_new"
-                      label="於全國法規資料庫開啟"
-                      :href="cit.officialUrl"
+                      label="官方連結"
+                      :href="req.officialUrl"
                       target="_blank"
                     />
                   </div>
                 </div>
-              </q-expansion-item>
-            </q-list>
-          </div>
-
-          <!-- Verification Notes, Version Metadata & Feedback -->
-          <div class="row items-center justify-between q-col-gutter-sm q-pt-sm" style="border-top: 1px solid #e2e8f0">
-            <div class="col-12 col-md">
-              <div class="text-caption text-grey-7">
-                <b>資料版本：</b><span class="ss-mono">{{ queryResult.knowledgeBaseVersion }}</span>
-                <span v-if="queryResult.lastSyncedAt"> · 同步時間 {{ formatDateTime(queryResult.lastSyncedAt) }}</span>
               </div>
-              <div v-for="vn in queryResult.verificationNotes" :key="vn" class="text-caption text-grey-6">
-                • {{ vn }}
-              </div>
-              <div class="text-caption text-grey-6 q-mt-xs">{{ queryResult.disclaimer }}</div>
-            </div>
-            <div v-if="queryResult.queryLogId" class="col-12 col-md-auto row items-center q-gutter-xs">
-              <span class="text-caption text-grey-7">這則答案有幫助嗎？</span>
-              <q-btn
-                flat
-                dense
-                size="sm"
-                :color="feedbackGiven === 'HELPFUL' ? 'positive' : 'grey-7'"
-                icon="thumb_up_off_alt"
-                label="有幫助"
-                :disable="feedbackGiven !== null"
-                @click="sendFeedback('HELPFUL')"
-              />
-              <q-btn
-                flat
-                dense
-                size="sm"
-                :color="feedbackGiven === 'NOT_HELPFUL' ? 'negative' : 'grey-7'"
-                icon="thumb_down_off_alt"
-                label="需改進"
-                :disable="feedbackGiven !== null"
-                @click="sendFeedback('NOT_HELPFUL')"
-              />
             </div>
           </div>
-        </div>
-      </div>
 
-      <!-- Empty Welcome State before first search -->
-      <div v-else class="ss-card q-pa-lg">
-        <div class="text-subtitle1 text-weight-bold text-grey-9 q-mb-xs">
-          快速查詢台灣官方施工安全規範
-        </div>
-        <div class="text-body2 text-grey-7 q-mb-md">
-          請於上方輸入現場問題、口語俗稱（如「鷹架」、「踢腳板」、「A字梯」）或法規條號，或點選上方主題卡片開始查詢。
-          所有數值均來自全國法規資料庫官方條文並保留適用條件與例外說明。
-        </div>
-        <div class="row q-col-gutter-sm text-caption text-grey-7">
-          <div class="col-12 col-sm-4">• <b>《營造安全衛生設施標準》</b>（N0060014）</div>
-          <div class="col-12 col-sm-4">• <b>《職業安全衛生設施規則》</b>（N0060009）</div>
-          <div class="col-12 col-sm-4">• <b>《職業安全衛生法》</b>（N0060001）</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ======================================================= -->
-    <!-- MODE B: RAW OFFICIAL FULL-TEXT SEARCH                   -->
-    <!-- ======================================================= -->
-    <div v-else>
-      <div class="ss-card q-pa-md q-mb-md">
-        <div class="row q-col-gutter-sm items-center">
-          <div class="col-12 col-sm-4">
-            <q-select
-              v-model="rawPcodeFilter"
-              :options="pcodeOptions"
-              emit-value
-              map-options
-              outlined
-              dense
-              label="篩選法規"
-              @update:model-value="runRawSearch"
-            />
-          </div>
-          <div class="col-auto text-caption text-grey-7">
-            共檢索到 {{ rawArticles.length }} 條官方條文
-          </div>
-        </div>
-      </div>
-
-      <div v-if="searching" class="ss-card q-pa-xl text-center">
-        <q-spinner color="primary" size="32px" />
-      </div>
-      <div v-else-if="rawArticles.length > 0" class="ss-card">
-        <q-list separator>
-          <q-expansion-item v-for="art in rawArticles" :key="art.id" dense-toggle>
-            <template #header>
-              <q-item-section>
-                <div class="row items-center q-gutter-xs">
-                  <span class="text-weight-bold text-grey-9">《{{ art.regulationName }}》{{ art.articleNo }}</span>
-                  <q-badge
-                    :color="art.effectiveStatus === 'EFFECTIVE' ? 'positive' : 'negative'"
-                    :label="art.effectiveStatus === 'EFFECTIVE' ? '現行有效' : '尚未生效'"
-                  />
-                </div>
-                <div class="text-caption text-grey-6 ellipsis" style="max-width: 90%">
-                  {{ art.chapter }} — {{ art.fullText.slice(0, 90) }}...
-                </div>
-              </q-item-section>
-            </template>
-            <div class="q-pa-md bg-grey-1">
-              <div class="text-body2 text-grey-9 ss-wrap-text" style="white-space: pre-line; line-height: 1.7">
-                {{ art.fullText }}
+          <!-- 2. Concise Plain-Language Answer & Safety Notes -->
+          <div class="ss-card q-pa-md">
+            <div class="row items-center justify-between q-mb-sm q-col-gutter-xs">
+              <div class="col-auto row items-center q-gutter-sm">
+                <div class="ss-section-title">法規重點摘要與注意事項</div>
+                <q-badge
+                  outline
+                  :color="queryResult.answerMode === 'LLM_SYNTHESIZED' ? 'primary' : 'teal-8'"
+                  :label="
+                    queryResult.answerMode === 'LLM_SYNTHESIZED'
+                      ? 'LLM 整理＋後端條文驗證通過'
+                      : '系統規則檢索＋人工驗證資料庫直出'
+                  "
+                />
               </div>
-              <div class="row justify-end q-mt-sm">
+              <div class="col-auto text-caption text-grey-6 ss-mono">
+                回應 {{ queryResult.responseTime }} ms
+              </div>
+            </div>
+
+            <div class="text-body2 text-grey-9 q-mb-sm ss-wrap-text" style="white-space: pre-line; line-height: 1.65">
+              {{ queryResult.answer }}
+            </div>
+
+            <!-- Quick Citation Jump Pills -->
+            <div v-if="queryResult.citations.length > 0" class="row items-center q-gutter-xs q-mb-md">
+              <span class="text-caption text-grey-7">法規依據快速定位：</span>
+              <q-chip
+                v-for="cit in queryResult.citations"
+                :key="`jump-${cit.articleId}`"
+                clickable
+                dense
+                outline
+                size="sm"
+                color="primary"
+                icon="my_location"
+                :label="`《${cit.regulationName}》${cit.articleNo}`"
+                @click="locateArticle(cit.articleId)"
+              />
+            </div>
+
+            <div v-if="queryResult.safetyNotes.length > 0" class="q-pa-sm q-px-md rounded-borders bg-grey-1 q-mb-md">
+              <div class="text-caption text-weight-bold text-grey-8 q-mb-xs">現場安全注意事項</div>
+              <ul class="q-my-none q-pl-md text-body2 text-grey-8">
+                <li v-for="note in queryResult.safetyNotes" :key="note" class="q-mb-xs">{{ note }}</li>
+              </ul>
+            </div>
+
+            <!-- 3. Official Regulation Full Text with Semantic Highlighting & Controls -->
+            <div v-if="queryResult.citations.length > 0" class="q-mb-md">
+              <div class="ss-highlight-toolbar q-pa-sm q-px-md q-mb-sm rounded-borders">
+                <div class="row items-center justify-between q-col-gutter-sm">
+                  <div class="col-12 col-md-auto row items-center q-gutter-sm">
+                    <span class="text-caption text-weight-bold text-grey-9">
+                      官方法規原文（{{ queryResult.citations.length }} 條 · {{ totalHighlightsCount }} 處標記）
+                    </span>
+                    <q-toggle
+                      v-model="highlightEnabled"
+                      dense
+                      size="sm"
+                      color="primary"
+                      label="智慧標記"
+                    />
+                  </div>
+                  <div class="col-12 col-md-auto ss-mode-toggle-wrap">
+                    <q-btn-toggle
+                      v-model="highlightMode"
+                      class="ss-mode-toggle"
+                      dense
+                      no-caps
+                      unelevated
+                      size="sm"
+                      toggle-color="primary"
+                      color="white"
+                      text-color="grey-8"
+                      :disable="!highlightEnabled"
+                      :options="[
+                        { label: '全部標記', value: 'all' },
+                        { label: '僅關鍵詞', value: 'keyword' },
+                        { label: '僅重要數值', value: 'numeric' },
+                        { label: '僅安全要求', value: 'important' },
+                        { label: '完整原文', value: 'plain' },
+                      ]"
+                    />
+                  </div>
+                </div>
+
+                <!-- 3-Tier Restrained Visual Legend -->
+                <div v-if="highlightEnabled && highlightMode !== 'plain'" class="row items-center q-gutter-md q-mt-xs text-caption text-grey-7">
+                  <span class="row items-center q-gutter-xs">
+                    <span class="ss-legend-swatch ss-legend-kw" /> 查詢關鍵詞／同義詞
+                  </span>
+                  <span class="row items-center q-gutter-xs">
+                    <span class="ss-legend-swatch ss-legend-num" /> 數值與限制條件
+                  </span>
+                  <span class="row items-center q-gutter-xs">
+                    <span class="ss-legend-text-imp">粗體底線</span> 強制要求／禁止／例外
+                  </span>
+                </div>
+              </div>
+
+              <q-list bordered separator class="rounded-borders">
+                <q-expansion-item
+                  v-for="cit in queryResult.citations"
+                  :id="`article-card-${cit.articleId}`"
+                  :key="cit.articleId"
+                  v-model="expandedArticles[cit.articleId]"
+                  dense-toggle
+                  :header-class="focusedArticleId === cit.articleId ? 'bg-teal-1' : 'bg-grey-1'"
+                  :class="{ 'ss-article-focused': focusedArticleId === cit.articleId }"
+                >
+                  <template #header>
+                    <q-item-section>
+                      <div class="row items-center q-gutter-xs">
+                        <span class="text-weight-bold text-grey-9">
+                          《{{ cit.regulationName }}》{{ cit.articleNo }}
+                        </span>
+                        <q-badge
+                          :color="cit.effectiveStatus === 'EFFECTIVE' ? 'positive' : 'negative'"
+                          :label="cit.effectiveStatus === 'EFFECTIVE' ? '現行有效' : '尚未生效／非現行'"
+                        />
+                        <q-badge
+                          v-if="highlightsForArticle(cit.articleId).length > 0 && highlightEnabled"
+                          outline
+                          color="primary"
+                          :label="`${highlightsForArticle(cit.articleId).length} 處標記`"
+                        />
+                      </div>
+                      <div class="text-caption text-grey-6">
+                        {{ cit.chapter }} · 修正日 {{ cit.modifiedDate || '—' }} · 生效日 {{ cit.effectiveDate || '—' }}
+                      </div>
+                    </q-item-section>
+                  </template>
+                  <div class="q-pa-md bg-white">
+                    <HighlightedLegalText
+                      :full-text="cit.fullText"
+                      :highlights="highlightsForArticle(cit.articleId)"
+                      :enabled="highlightEnabled"
+                      :mode="highlightMode"
+                    />
+                    <div class="row justify-end q-gutter-xs q-mt-sm">
+                      <q-btn
+                        flat
+                        dense
+                        size="sm"
+                        color="secondary"
+                        icon="menu_book"
+                        label="於知識庫檢視"
+                        @click="openInKnowledgeBase(cit.articleId)"
+                      />
+                      <q-btn
+                        flat
+                        dense
+                        size="sm"
+                        color="primary"
+                        icon-right="open_in_new"
+                        label="於全國法規資料庫開啟"
+                        :href="cit.officialUrl"
+                        target="_blank"
+                      />
+                    </div>
+                  </div>
+                </q-expansion-item>
+              </q-list>
+            </div>
+
+            <!-- Verification Notes, Version Metadata & Feedback -->
+            <div class="row items-center justify-between q-col-gutter-sm q-pt-sm" style="border-top: 1px solid #e2e8f0">
+              <div class="col-12 col-md">
+                <div class="text-caption text-grey-7">
+                  <b>資料版本：</b><span class="ss-mono">{{ queryResult.knowledgeBaseVersion }}</span>
+                  <span v-if="queryResult.lastSyncedAt"> · 同步時間 {{ formatDateTime(queryResult.lastSyncedAt) }}</span>
+                </div>
+                <div v-for="vn in queryResult.verificationNotes" :key="vn" class="text-caption text-grey-6">
+                  • {{ vn }}
+                </div>
+                <div class="text-caption text-grey-6 q-mt-xs">{{ queryResult.disclaimer }}</div>
+              </div>
+              <div v-if="queryResult.queryLogId" class="col-12 col-md-auto row items-center q-gutter-xs">
+                <span class="text-caption text-grey-7">答案回饋：</span>
                 <q-btn
                   flat
                   dense
                   size="sm"
-                  color="primary"
-                  icon-right="open_in_new"
-                  label="官方條文來源"
-                  :href="art.officialUrl"
-                  target="_blank"
+                  :color="feedbackGiven === 'HELPFUL' ? 'positive' : 'grey-7'"
+                  icon="thumb_up_off_alt"
+                  label="有幫助"
+                  :disable="feedbackGiven !== null"
+                  @click="sendFeedback('HELPFUL')"
+                />
+                <q-btn
+                  flat
+                  dense
+                  size="sm"
+                  :color="feedbackGiven === 'NOT_HELPFUL' ? 'warning' : 'grey-7'"
+                  icon="thumb_down_off_alt"
+                  label="沒有幫助"
+                  :disable="feedbackGiven !== null"
+                  @click="sendFeedback('NOT_HELPFUL')"
+                />
+                <q-btn
+                  flat
+                  dense
+                  size="sm"
+                  :color="feedbackGiven === 'SUSPECTED_ERROR' ? 'negative' : 'grey-7'"
+                  icon="report_problem"
+                  label="疑似法規錯誤"
+                  :disable="feedbackGiven !== null"
+                  @click="sendFeedback('SUSPECTED_ERROR')"
+                />
+                <q-btn
+                  flat
+                  dense
+                  size="sm"
+                  :color="feedbackGiven === 'MISSING_CONDITION' ? 'deep-orange' : 'grey-7'"
+                  icon="rule"
+                  label="缺少重要條件"
+                  :disable="feedbackGiven !== null"
+                  @click="sendFeedback('MISSING_CONDITION')"
                 />
               </div>
             </div>
-          </q-expansion-item>
-        </q-list>
+          </div>
+        </div>
+
+        <!-- Empty Welcome State before first search -->
+        <div v-else class="ss-card q-pa-lg">
+          <div class="text-subtitle1 text-weight-bold text-grey-9 q-mb-xs">
+            快速查詢台灣官方施工安全規範
+          </div>
+          <div class="text-body2 text-grey-7 q-mb-md">
+            請於上方輸入現場問題、口語俗稱（如「鷹架」、「踢腳板」、「A字梯」）或法規條號，或點選上方主題卡片開始查詢。
+            所有數值均來自全國法規資料庫官方條文並保留適用條件與例外說明。
+          </div>
+          <div class="row q-col-gutter-sm text-caption text-grey-7">
+            <div class="col-12 col-sm-4">• <b>《營造安全衛生設施標準》</b>（N0060014）</div>
+            <div class="col-12 col-sm-4">• <b>《職業安全衛生設施規則》</b>（N0060009）</div>
+            <div class="col-12 col-sm-4">• <b>《職業安全衛生法》</b>（N0060001）</div>
+          </div>
+        </div>
       </div>
-      <EmptyState
-        v-else
-        icon="menu_book"
-        title="請輸入關鍵字或選擇法規進行原文檢索"
-        description="支援同義詞自動展開，例如輸入「鷹架」將同時檢索「施工架」官方條文。"
-      />
-    </div>
+
+      <!-- ======================================================= -->
+      <!-- MODE B: RAW OFFICIAL FULL-TEXT SEARCH                   -->
+      <!-- ======================================================= -->
+      <div v-else>
+        <div class="ss-card q-pa-md q-mb-md">
+          <div class="row q-col-gutter-sm items-center">
+            <div class="col-12 col-sm-4">
+              <q-select
+                v-model="rawPcodeFilter"
+                :options="pcodeOptions"
+                emit-value
+                map-options
+                outlined
+                dense
+                label="篩選法規"
+                @update:model-value="runRawSearch"
+              />
+            </div>
+            <div class="col-auto text-caption text-grey-7">
+              共檢索到 {{ rawArticles.length }} 條官方條文
+            </div>
+          </div>
+        </div>
+
+        <div v-if="searching" class="ss-card q-pa-xl text-center">
+          <q-spinner color="primary" size="32px" />
+        </div>
+        <div v-else-if="rawArticles.length > 0" class="ss-card">
+          <q-list separator>
+            <q-expansion-item v-for="art in rawArticles" :key="art.id" dense-toggle>
+              <template #header>
+                <q-item-section>
+                  <div class="row items-center q-gutter-xs">
+                    <span class="text-weight-bold text-grey-9">《{{ art.regulationName }}》{{ art.articleNo }}</span>
+                    <q-badge
+                      :color="art.effectiveStatus === 'EFFECTIVE' ? 'positive' : 'negative'"
+                      :label="art.effectiveStatus === 'EFFECTIVE' ? '現行有效' : '尚未生效'"
+                    />
+                  </div>
+                  <div class="text-caption text-grey-6 ellipsis" style="max-width: 90%">
+                    {{ art.chapter }} — {{ art.fullText.slice(0, 90) }}...
+                  </div>
+                </q-item-section>
+              </template>
+              <div class="q-pa-md bg-grey-1">
+                <div class="text-body2 text-grey-9 ss-wrap-text" style="white-space: pre-line; line-height: 1.7">
+                  {{ art.fullText }}
+                </div>
+                <div class="row justify-end q-mt-sm">
+                  <q-btn
+                    flat
+                    dense
+                    size="sm"
+                    color="primary"
+                    icon-right="open_in_new"
+                    label="官方條文來源"
+                    :href="art.officialUrl"
+                    target="_blank"
+                  />
+                </div>
+              </div>
+            </q-expansion-item>
+          </q-list>
+        </div>
+        <EmptyState
+          v-else
+          icon="menu_book"
+          title="請輸入關鍵字或選擇法規進行原文檢索"
+          description="支援同義詞自動展開，例如輸入「鷹架」將同時檢索「施工架」官方條文。"
+        />
+      </div>
+    </template>
   </div>
 </template>
 
@@ -551,6 +605,7 @@ import { useQuasar } from 'quasar';
 import {
   regulationApiService,
   type HealthCheckResponse,
+  type QueryFeedbackType,
   type RawArticleSearchItem,
   type RegulationCategoryItem,
   type RegulationHighlight,
@@ -561,9 +616,14 @@ import { formatDateTime } from '@/utils/date';
 import PageHeader from '@/components/common/PageHeader.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import HighlightedLegalText from '@/components/regulations/HighlightedLegalText.vue';
+import KnowledgeBaseBrowserTab from '@/components/regulations/KnowledgeBaseBrowserTab.vue';
+import RegulationGovernanceTab from '@/components/regulations/RegulationGovernanceTab.vue';
 
 const $q = useQuasar();
 const route = useRoute();
+
+const activeModuleTab = ref<'lookup' | 'kb' | 'governance'>('lookup');
+const kbTargetArticleId = ref<string | null>(null);
 
 const queryText = ref('');
 const searchMode = ref<'ai' | 'raw'>('ai');
@@ -574,7 +634,12 @@ const categories = ref<RegulationCategoryItem[]>([]);
 const activeTopic = ref<string>('');
 const queryResult = ref<RegulationQueryResponse | null>(null);
 const apiError = ref<string | null>(null);
-const feedbackGiven = ref<'HELPFUL' | 'NOT_HELPFUL' | null>(null);
+const feedbackGiven = ref<QueryFeedbackType | null>(null);
+
+function openInKnowledgeBase(articleId: string) {
+  kbTargetArticleId.value = articleId;
+  activeModuleTab.value = 'kb';
+}
 
 // Semantic Highlighting & Quick-Locate state
 const highlightEnabled = ref(true);
@@ -719,12 +784,18 @@ function selectTopic(topic: RegulationCategoryItem) {
   }
 }
 
-async function sendFeedback(fb: 'HELPFUL' | 'NOT_HELPFUL') {
+async function sendFeedback(fb: QueryFeedbackType) {
   if (!queryResult.value?.queryLogId) return;
   feedbackGiven.value = fb;
   try {
     await regulationApiService.submitFeedback(queryResult.value.queryLogId, fb);
-    $q.notify({ type: 'positive', message: '感謝您的回饋，已匿名記錄以持續改善檢索品質。' });
+    const msgMap: Record<QueryFeedbackType, string> = {
+      HELPFUL: '感謝回饋，已匿名記錄。',
+      NOT_HELPFUL: '已記錄「沒有幫助」，將供檢索調校參考。',
+      SUSPECTED_ERROR: '已通報「疑似法規錯誤」，管理員將優先核對官方條文。',
+      MISSING_CONDITION: '已通報「缺少重要條件」，將納入適用條件補強清單。',
+    };
+    $q.notify({ type: fb === 'HELPFUL' ? 'positive' : 'warning', message: msgMap[fb] });
   } catch {
     // Non-blocking feedback
   }

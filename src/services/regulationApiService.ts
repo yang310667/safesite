@@ -1,7 +1,7 @@
 /**
- * SafeSite Frontend Client for Cloudflare Worker Regulation API
+ * SafeSite Frontend Client for Cloudflare Worker Regulation API (Day 3 + Day 4)
  * Strictly uses public Worker base URL from VITE_REGULATION_API_URL.
- * NEVER stores or transmits any LLM API keys in frontend code.
+ * NEVER stores or embeds any LLM or Admin API keys in frontend code.
  */
 
 export type EffectiveStatus =
@@ -9,6 +9,14 @@ export type EffectiveStatus =
   | 'NOT_YET_EFFECTIVE'
   | 'ABOLISHED'
   | 'PENDING_CONFIRMATION';
+
+export type NormalizedReviewStatus = 'pending' | 'approved' | 'rejected' | 'outdated';
+
+export type QueryFeedbackType =
+  | 'HELPFUL'
+  | 'NOT_HELPFUL'
+  | 'SUSPECTED_ERROR'
+  | 'MISSING_CONDITION';
 
 export interface KeyRequirementCard {
   id: string;
@@ -88,6 +96,18 @@ export interface RegulationQueryResponse {
   knowledgeBaseVersion: string;
   lastSyncedAt: string | null;
   responseTime: number;
+  tokenUsage?: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+  };
+  ragLayers?: {
+    detectedTopic: string;
+    workType: string | null;
+    equipmentName: string | null;
+    prioritizedPcodes: string[];
+    expandedRetrieval: boolean;
+  };
   disclaimer: string;
 }
 
@@ -105,6 +125,7 @@ export interface HealthCheckResponse {
   service: string;
   environment: string;
   llmConfigured: boolean;
+  adminAuthConfigured?: boolean;
   llmProvider: string;
   regulationsCount: number;
   verifiedRequirementsCount: number;
@@ -113,6 +134,7 @@ export interface HealthCheckResponse {
     name: string;
     modifiedDate: string | null;
     effectiveDate: string | null;
+    versionLabel?: string;
     effectiveStatus: EffectiveStatus;
     lastSyncedAt: string;
   }>;
@@ -132,6 +154,119 @@ export interface RawArticleSearchItem {
   modifiedDate: string | null;
   effectiveDate: string | null;
   effectiveStatus: EffectiveStatus;
+  highlights?: RegulationHighlight[];
+}
+
+export interface KbOverviewResponse {
+  regulations: Array<{
+    id: string;
+    pcode: string;
+    name: string;
+    category: string;
+    sourceType: string;
+    officialUrl: string;
+    modifiedDate: string | null;
+    effectiveDate: string | null;
+    effectiveNote: string;
+    versionLabel: string;
+    effectiveStatus: EffectiveStatus;
+    lastSyncedAt: string;
+    totalArticles: number;
+    effectiveArticles: number;
+    futureArticles: number;
+    approvedRequirements: number;
+    pendingRequirements: number;
+    outdatedRequirements: number;
+  }>;
+  requirementCounts: Record<NormalizedReviewStatus, number>;
+  totalArticles: number;
+  effectiveArticles: number;
+  futureArticles: number;
+  aliasCount: number;
+  lastUpdatedAt: string | null;
+  officialSources: Array<{ name: string; url: string }>;
+}
+
+export interface KbChapterItem {
+  pcode: string;
+  chapter: string;
+  articleCount: number;
+}
+
+export interface AdminRequirementItem {
+  id: string;
+  regulationId: string;
+  pcode: string;
+  regulationName: string;
+  regulationVersion: string;
+  articleId: string;
+  articleNo: string;
+  paragraphRef: string;
+  topic: string;
+  workType: string;
+  equipmentType: string;
+  requirementItem: string;
+  operator: string;
+  numericValue: number | null;
+  numericValueMax: number | null;
+  unit: string;
+  applicableConditions: string;
+  exceptions: string;
+  verbatimExcerpt: string;
+  articleFullText: string;
+  reviewStatus: NormalizedReviewStatus;
+  extractedBy: string;
+  verifiedBy: string | null;
+  verifiedAt: string | null;
+  reviewNote: string;
+  officialUrl: string;
+  effectiveStatus: EffectiveStatus;
+}
+
+export interface AdminVersionsResponse {
+  versions: Array<{
+    id: string;
+    pcode: string;
+    regulationName: string;
+    versionLabel: string;
+    modifiedDate: string | null;
+    effectiveDate: string | null;
+    effectiveStatus: EffectiveStatus;
+    articleCount: number;
+    hasRollbackSnapshot: boolean;
+    isActive: boolean;
+    createdAt: string;
+    activatedAt: string | null;
+    activatedBy: string | null;
+  }>;
+  diffs: Array<{
+    id: string;
+    pcode: string;
+    regulationName: string;
+    fromVersion: string;
+    toVersion: string;
+    newModifiedDate: string | null;
+    newEffectiveDate: string | null;
+    newEffectiveStatus: EffectiveStatus;
+    addedCount: number;
+    modifiedCount: number;
+    removedCount: number;
+    diffItems: Array<{
+      articleId: string;
+      articleNo: string;
+      chapter: string;
+      changeType: 'ADDED' | 'MODIFIED' | 'REMOVED';
+      oldTextSnippet?: string;
+      newTextSnippet?: string;
+    }>;
+    affectedRequirementIds: string[];
+    status: 'PENDING_REVIEW' | 'APPLIED' | 'REJECTED' | 'ROLLED_BACK';
+    checkedAt: string;
+    checkedBy: string;
+    reviewedBy: string | null;
+    reviewedAt: string | null;
+    reviewNote: string;
+  }>;
 }
 
 const REQUEST_TIMEOUT_MS = 18000;
@@ -143,6 +278,16 @@ export function getRegulationApiBaseUrl(): string {
     return 'http://127.0.0.1:8787';
   }
   return '';
+}
+
+function adminHeaders(adminToken: string, reviewerName?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${adminToken.trim()}`,
+  };
+  if (reviewerName?.trim()) {
+    headers['X-Admin-Reviewer'] = reviewerName.trim();
+  }
+  return headers;
 }
 
 async function fetchJsonWithTimeout<T>(url: string, init?: RequestInit): Promise<T> {
@@ -159,7 +304,7 @@ async function fetchJsonWithTimeout<T>(url: string, init?: RequestInit): Promise
     });
     const data = (await resp.json()) as T & { answer?: string; error?: string };
     if (!resp.ok && resp.status !== 400) {
-      throw new Error(data.answer || data.error || `HTTP ${resp.status}`);
+      throw new Error(data.error || data.answer || `HTTP ${resp.status}`);
     }
     return data;
   } catch (err) {
@@ -246,13 +391,168 @@ export const regulationApiService = {
     return fetchJsonWithTimeout(`${base}/api/regulations/search?${qs.toString()}`);
   },
 
-  async submitFeedback(queryLogId: string, feedback: 'HELPFUL' | 'NOT_HELPFUL'): Promise<boolean> {
+  async getKbOverview(): Promise<KbOverviewResponse> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址 (VITE_REGULATION_API_URL)。');
+    return fetchJsonWithTimeout<KbOverviewResponse>(`${base}/api/kb/overview`);
+  },
+
+  async getKbChapters(pcode: string): Promise<{ pcode: string; chapters: KbChapterItem[] }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址 (VITE_REGULATION_API_URL)。');
+    return fetchJsonWithTimeout(`${base}/api/kb/chapters?pcode=${encodeURIComponent(pcode)}`);
+  },
+
+  async browseKbArticles(params: {
+    pcode?: string;
+    chapter?: string;
+    q?: string;
+    articleNo?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ total: number; limit: number; offset: number; articles: RawArticleSearchItem[] }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址 (VITE_REGULATION_API_URL)。');
+    const qs = new URLSearchParams();
+    if (params.pcode) qs.set('pcode', params.pcode);
+    if (params.chapter) qs.set('chapter', params.chapter);
+    if (params.q) qs.set('q', params.q);
+    if (params.articleNo) qs.set('articleNo', params.articleNo);
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.offset) qs.set('offset', String(params.offset));
+    return fetchJsonWithTimeout(`${base}/api/kb/articles?${qs.toString()}`);
+  },
+
+  async getArticleById(articleId: string): Promise<{
+    article: RawArticleSearchItem;
+    highlights: RegulationHighlight[];
+  }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址 (VITE_REGULATION_API_URL)。');
+    return fetchJsonWithTimeout(`${base}/api/regulations/articles/${encodeURIComponent(articleId)}`);
+  },
+
+  async submitFeedback(
+    queryLogId: string,
+    feedback: QueryFeedbackType,
+    note = ''
+  ): Promise<boolean> {
     const base = getRegulationApiBaseUrl();
     if (!base || !queryLogId) return false;
     const res = await fetchJsonWithTimeout<{ ok: boolean }>(`${base}/api/regulations/feedback`, {
       method: 'POST',
-      body: JSON.stringify({ queryLogId, feedback }),
+      body: JSON.stringify({ queryLogId, feedback, note }),
     });
     return Boolean(res.ok);
+  },
+
+  // =========================================================================
+  // Admin-Authenticated Governance API (requires Cloudflare Secret ADMIN_API_TOKEN)
+  // =========================================================================
+  async verifyAdminToken(
+    adminToken: string,
+    reviewerName?: string
+  ): Promise<{ ok: boolean; adminIdentity: string }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    return fetchJsonWithTimeout(`${base}/api/admin/auth/verify`, {
+      headers: adminHeaders(adminToken, reviewerName),
+    });
+  },
+
+  async listAdminRequirements(
+    adminToken: string,
+    params?: { status?: string; pcode?: string }
+  ): Promise<{ total: number; requirements: AdminRequirementItem[] }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.pcode) qs.set('pcode', params.pcode);
+    return fetchJsonWithTimeout(`${base}/api/admin/requirements?${qs.toString()}`, {
+      headers: adminHeaders(adminToken),
+    });
+  },
+
+  async updateAdminRequirement(
+    adminToken: string,
+    id: string,
+    payload: {
+      requirementItem: string;
+      operator: string;
+      numericValue: number | null;
+      numericValueMax: number | null;
+      unit: string;
+      applicableConditions: string;
+      exceptions: string;
+      reviewStatus: NormalizedReviewStatus;
+      reviewNote: string;
+      reviewerName?: string;
+    }
+  ): Promise<{ ok: boolean }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    return fetchJsonWithTimeout(`${base}/api/admin/requirements/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: adminHeaders(adminToken, payload.reviewerName),
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getAdminVersions(adminToken: string): Promise<AdminVersionsResponse> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    return fetchJsonWithTimeout(`${base}/api/admin/versions`, {
+      headers: adminHeaders(adminToken),
+    });
+  },
+
+  async activateUpdateDiff(
+    adminToken: string,
+    diffId: string,
+    reviewNote = ''
+  ): Promise<{ ok: boolean; outdatedRequirementsCount: number }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    return fetchJsonWithTimeout(
+      `${base}/api/admin/updates/${encodeURIComponent(diffId)}/activate`,
+      {
+        method: 'POST',
+        headers: adminHeaders(adminToken),
+        body: JSON.stringify({ reviewNote }),
+      }
+    );
+  },
+
+  async rejectUpdateDiff(
+    adminToken: string,
+    diffId: string,
+    reviewNote = ''
+  ): Promise<{ ok: boolean }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    return fetchJsonWithTimeout(
+      `${base}/api/admin/updates/${encodeURIComponent(diffId)}/reject`,
+      {
+        method: 'POST',
+        headers: adminHeaders(adminToken),
+        body: JSON.stringify({ reviewNote }),
+      }
+    );
+  },
+
+  async rollbackVersion(
+    adminToken: string,
+    versionId: string
+  ): Promise<{ ok: boolean; restoredVersion: string; restoredArticleCount: number }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    return fetchJsonWithTimeout(
+      `${base}/api/admin/versions/${encodeURIComponent(versionId)}/rollback`,
+      {
+        method: 'POST',
+        headers: adminHeaders(adminToken),
+      }
+    );
   },
 };
