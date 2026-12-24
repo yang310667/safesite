@@ -100,41 +100,58 @@
             </div>
           </div>
 
-          <!-- Worker Selection with Live Qualification Verification -->
+          <!-- Worker Selection with Live Role-Specific Qualification Engine Verification -->
           <div class="ss-card q-pa-md bg-grey-1">
             <div class="row items-center justify-between q-mb-xs">
-              <div class="text-subtitle2 text-weight-bold">指派施工人員（即時資格檢核）</div>
-              <span class="text-caption text-grey-7">僅列出選定承攬商所屬人員，不符資格者將顯示原因並阻止送出</span>
+              <div class="text-subtitle2 text-weight-bold">指派施工人員與作業角色（Qualification Engine 即時判定）</div>
+              <span class="text-caption text-grey-7">依「作業類型 + 作業角色」查核證照、訓練與數位技能認證</span>
             </div>
-            <q-select
-              v-model="form.workerIds"
-              :options="contractorWorkerOptions"
-              emit-value
-              map-options
-              multiple
-              use-chips
-              outlined
-              dense
-              bg-color="white"
-              label="選擇參與施工人員 *"
-            >
-              <template #option="scope">
-                <q-item v-bind="scope.itemProps">
-                  <q-item-section>
-                    <q-item-label>{{ scope.opt.label }}</q-item-label>
-                    <q-item-label caption :class="scope.opt.eligible ? 'text-positive' : 'text-negative'">
-                      {{ scope.opt.eligible ? '資格符合選定作業類型' : scope.opt.reason }}
-                    </q-item-label>
-                  </q-item-section>
-                  <q-item-section side>
-                    <q-badge
-                      :color="scope.opt.eligible ? 'positive' : 'negative'"
-                      :label="scope.opt.eligible ? '符合' : '不符資格'"
-                    />
-                  </q-item-section>
-                </q-item>
-              </template>
-            </q-select>
+
+            <div class="row q-col-gutter-sm q-mb-sm">
+              <div class="col-12 col-sm-5">
+                <q-select
+                  v-model="selectedRoleId"
+                  :options="availableRoleOptions"
+                  emit-value
+                  map-options
+                  outlined
+                  dense
+                  bg-color="white"
+                  label="指派作業角色 *"
+                />
+              </div>
+              <div class="col-12 col-sm-7">
+                <q-select
+                  v-model="form.workerIds"
+                  :options="contractorWorkerOptions"
+                  emit-value
+                  map-options
+                  multiple
+                  use-chips
+                  outlined
+                  dense
+                  bg-color="white"
+                  label="選擇參與施工人員 *"
+                >
+                  <template #option="scope">
+                    <q-item v-bind="scope.itemProps">
+                      <q-item-section>
+                        <q-item-label>{{ scope.opt.label }}</q-item-label>
+                        <q-item-label caption :class="scope.opt.eligible ? 'text-positive' : 'text-negative'">
+                          {{ scope.opt.eligible ? '符合此作業角色之證照、訓練與認證要求' : scope.opt.reason }}
+                        </q-item-label>
+                      </q-item-section>
+                      <q-item-section side>
+                        <q-badge
+                          :color="scope.opt.eligible ? 'positive' : 'negative'"
+                          :label="scope.opt.statusLabel"
+                        />
+                      </q-item-section>
+                    </q-item>
+                  </template>
+                </q-select>
+              </div>
+            </div>
 
             <q-banner
               v-if="selectedWorkerBlockingReasons.length > 0"
@@ -143,7 +160,7 @@
               class="bg-red-1 text-negative q-mt-sm"
             >
               <template #avatar><q-icon name="block" color="negative" /></template>
-              <div class="text-weight-bold">資格檢核阻擋（不得指派以下人員）：</div>
+              <div class="text-weight-bold">Qualification Engine 資格檢核阻擋（不得指派以下人員）：</div>
               <ul class="q-my-xs q-pl-md">
                 <li v-for="r in selectedWorkerBlockingReasons" :key="r">{{ r }}</li>
               </ul>
@@ -247,8 +264,7 @@ import { useQuasar } from 'quasar';
 import type { PermitChecklist, PermitWorkType, WorkPermit } from '@/types';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
-import { PERMIT_WORK_TYPE_META } from '@/constants/safety';
-import { checkWorkerPermitEligibility } from '@/utils/qualification';
+import { PERMIT_WORK_TYPE_META, QUALIFICATION_STATUS_META } from '@/constants/safety';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -369,22 +385,42 @@ watch(
   }
 );
 
+const selectedRoleId = ref<string>('WR-HW-WELD');
+
+const availableRoleOptions = computed(() => {
+  return store.workRoles
+    .filter((r) => form.workTypes.includes(r.workType))
+    .map((r) => ({
+      label: `${PERMIT_WORK_TYPE_META[r.workType].label} — ${r.name}`,
+      value: r.id,
+      workType: r.workType,
+    }));
+});
+
+watch(
+  availableRoleOptions,
+  (opts) => {
+    if (opts.length > 0 && !opts.some((o) => o.value === selectedRoleId.value)) {
+      selectedRoleId.value = opts[0].value;
+    }
+  },
+  { immediate: true }
+);
+
 const contractorWorkerOptions = computed(() => {
+  const activeRole = store.workRoles.find((r) => r.id === selectedRoleId.value);
   return store.workers
     .filter((w) => w.contractorId === form.contractorId)
     .map((w) => {
-      const check = checkWorkerPermitEligibility(
-        w,
-        form.workTypes,
-        store.certificates,
-        store.trainings,
-        store.qualificationRules
-      );
+      const targetWorkType = activeRole?.workType ?? form.workTypes[0] ?? 'HOT_WORK';
+      const targetRoleId = activeRole?.id ?? selectedRoleId.value;
+      const ev = store.evaluateQualification(w.id, targetWorkType, targetRoleId);
       return {
         label: `${w.name} (${w.trade} / ${w.employeeCode})`,
         value: w.id,
-        eligible: check.eligible,
-        reason: check.reasons.join('；'),
+        eligible: ev?.eligible ?? false,
+        statusLabel: ev ? QUALIFICATION_STATUS_META[ev.status].short : '未取得',
+        reason: ev?.missingRequirements.join('；') ?? '不符合資格',
       };
     });
 });
@@ -409,6 +445,12 @@ function markAllChecklistPass() {
 async function handleSave(submitImmediately: boolean) {
   saving.value = true;
   try {
+    const activeRole = store.workRoles.find((r) => r.id === selectedRoleId.value);
+    const workerAssignments = form.workerIds.map((wid) => ({
+      workerId: wid,
+      workType: activeRole?.workType ?? form.workTypes[0] ?? 'HOT_WORK',
+      workRoleId: activeRole?.id ?? selectedRoleId.value,
+    }));
     const payload = {
       siteId: auth.activeSiteId,
       title: form.title,
@@ -421,6 +463,7 @@ async function handleSave(submitImmediately: boolean) {
       supervisorName: form.supervisorName,
       supervisorPhone: form.supervisorPhone,
       workerIds: [...form.workerIds],
+      workerAssignments,
       workDescription: form.workDescription,
       potentialHazards: form.potentialHazards,
       safetyMeasures: form.safetyMeasures,

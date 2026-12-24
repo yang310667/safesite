@@ -224,7 +224,6 @@ import {
   isPermitTimeOverdue,
   type PermitAction,
 } from '@/utils/permitStateMachine';
-import { checkWorkerPermitEligibility } from '@/utils/qualification';
 import { formatDateTime } from '@/utils/date';
 import StatusBadge from '@/components/common/StatusBadge.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
@@ -301,15 +300,12 @@ function workerLabel(wid: string): string {
 
 function isWorkerQualified(wid: string): boolean {
   if (!permit.value) return false;
-  const w = store.getWorkerById(wid);
-  if (!w) return false;
-  return checkWorkerPermitEligibility(
-    w,
-    permit.value.workTypes,
-    store.certificates,
-    store.trainings,
-    store.qualificationRules
-  ).eligible;
+  const assign = permit.value.workerAssignments?.find((a) => a.workerId === wid);
+  const wt = assign?.workType ?? permit.value.workTypes[0];
+  const roleId =
+    assign?.workRoleId ?? store.workRoles.find((r) => r.workType === wt)?.id ?? `${wt}-DEFAULT`;
+  const ev = store.evaluateQualification(wid, wt, roleId);
+  return ev?.eligible ?? false;
 }
 
 function confirmAndRunAction(action: PermitAction) {

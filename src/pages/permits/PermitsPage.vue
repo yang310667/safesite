@@ -154,25 +154,39 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import type { QTableColumn } from 'quasar';
 import type { PermitStatus, PermitWorkType, WorkPermit } from '@/types';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { PERMIT_STATUS_META, PERMIT_WORK_TYPE_META } from '@/constants/safety';
 import { isPermitTimeOverdue } from '@/utils/permitStateMachine';
-import { formatDateTime } from '@/utils/date';
+import { formatDateTime, isSameDay } from '@/utils/date';
 import PageHeader from '@/components/common/PageHeader.vue';
 import StatusBadge from '@/components/common/StatusBadge.vue';
 import PermitFormDialog from './PermitFormDialog.vue';
 import PermitDetailDialog from './PermitDetailDialog.vue';
 
+const route = useRoute();
 const auth = useAuthStore();
 const store = usePlatformStore();
 
 const searchText = ref('');
 const workTypeFilter = ref('ALL');
 const statusFilter = ref('ALL');
+const onlyToday = ref(false);
+
+watch(
+  () => route.query,
+  (q) => {
+    onlyToday.value = q.today === '1';
+    if (typeof q.status === 'string' && q.status) {
+      statusFilter.value = q.status;
+    }
+  },
+  { immediate: true }
+);
 
 const formOpen = ref(false);
 const editingPermit = ref<WorkPermit | null>(null);
@@ -220,6 +234,7 @@ const statusCounters = computed(() => {
 const filteredPermits = computed(() => {
   const kw = searchText.value.trim().toLowerCase();
   return store.scopedPermits.filter((p) => {
+    if (onlyToday.value && !isSameDay(p.startTime)) return false;
     if (workTypeFilter.value !== 'ALL' && !p.workTypes.includes(workTypeFilter.value as PermitWorkType)) {
       return false;
     }

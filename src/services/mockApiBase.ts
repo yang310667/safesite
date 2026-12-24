@@ -17,6 +17,18 @@ export class ServiceError extends Error {
   }
 }
 
+export function isReadOnlyRole(role: Role): boolean {
+  return role === 'MANAGER' || role === 'TIER3_OWNER_MANAGER';
+}
+
+export function isContractorScopedRole(role: Role): boolean {
+  return role === 'CONTRACTOR' || role === 'TIER1_CONTRACTOR_MANAGER';
+}
+
+export function isSafetyApproverRole(role: Role): boolean {
+  return role === 'ADMIN' || role === 'EHS_OFFICER' || role === 'TIER2_SAFETY_MANAGER';
+}
+
 export async function runMockRequest<T>(handler: (db: SafeSiteDatabase) => T, mutate = false): Promise<T> {
   await Promise.resolve();
   const db = storageRepository.readDatabase();
@@ -60,7 +72,7 @@ export function appendAuditLog(
 }
 
 export function assertNotReadOnly(actor: ActorContext): void {
-  if (actor.actorRole === 'MANAGER') {
+  if (isReadOnlyRole(actor.actorRole)) {
     throw new ServiceError('業主／管理階層角色為唯讀模式，無法執行此變更操作。', 'FORBIDDEN');
   }
 }

@@ -4,6 +4,7 @@ import {
   appendAuditLog,
   assertNotReadOnly,
   generateEntityId,
+  isContractorScopedRole,
   runMockRequest,
   ServiceError,
   type ActorContext,
@@ -17,7 +18,7 @@ export type ContractorPayload = Omit<
 export const contractorService = {
   async list(actor?: ActorContext): Promise<Contractor[]> {
     return runMockRequest((db) => {
-      if (actor?.actorRole === 'CONTRACTOR' && actor.actorContractorId) {
+      if (actor && isContractorScopedRole(actor.actorRole) && actor.actorContractorId) {
         return db.contractors.filter((c) => c.id === actor.actorContractorId);
       }
       return db.contractors;
@@ -26,8 +27,8 @@ export const contractorService = {
 
   async create(payload: ContractorPayload, actor: ActorContext): Promise<Contractor> {
     assertNotReadOnly(actor);
-    if (actor.actorRole === 'CONTRACTOR') {
-      throw new ServiceError('承攬商角色無權限新增承攬商主檔，請洽工安管理人員或系統管理員。', 'FORBIDDEN');
+    if (isContractorScopedRole(actor.actorRole)) {
+      throw new ServiceError('承攬商角色無權限新增承攬商主檔，請洽第二級安全管理中心或系統管理員。', 'FORBIDDEN');
     }
     if (!payload.companyName.trim()) {
       throw new ServiceError('請填寫承攬商公司名稱');
@@ -64,7 +65,7 @@ export const contractorService = {
 
   async update(id: string, patch: Partial<ContractorPayload>, actor: ActorContext): Promise<Contractor> {
     assertNotReadOnly(actor);
-    if (actor.actorRole === 'CONTRACTOR') {
+    if (isContractorScopedRole(actor.actorRole)) {
       throw new ServiceError('承攬商角色不得修改承攬商主檔資料，僅可檢視自身公司資訊。', 'FORBIDDEN');
     }
 

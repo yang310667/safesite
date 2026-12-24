@@ -1,24 +1,41 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type {
+  AccessCard,
+  AccessRule,
   AuditLog,
   ChecklistTemplateItem,
   ConstructionSite,
   Contractor,
   CoordinationMeeting,
+  DailyWorkPlan,
   HazardNotification,
+  InformationProtectionRule,
+  NightWorkApplication,
+  PermitWorkType,
   QualificationRule,
   SafeSiteDatabase,
   SafetyAlert,
   SafetyDefect,
   SafetyIncident,
   SafetyInspection,
+  SafetyManagementTierLevel,
+  SafetyStaffAssignment,
   SensorDevice,
+  SkillCertification,
+  StaffingRatioRule,
   ToolboxMeeting,
+  TrainingAssessment,
+  TrainingAttendance,
+  TrainingCourse,
+  TrainingEnrollment,
   TrainingRecord,
   Worker,
   WorkerCertificate,
   WorkPermit,
+  WorkRole,
+  WorkShift,
+  WorkType,
   WorkZone,
 } from '@/types';
 import { contractorService, type ContractorPayload } from '@/services/contractorService';
@@ -35,6 +52,12 @@ import {
   type CreateInspectionInput,
 } from '@/services/inspectionDefectService';
 import { systemService } from '@/services/settingsService';
+import { trainingService, type CreateCourseInput } from '@/services/trainingService';
+import { threeTierSafetyService } from '@/services/threeTierSafetyService';
+import {
+  evaluateAccessEligibility,
+  evaluateWorkerQualification,
+} from '@/services/qualificationEngine';
 import type { PermitAction } from '@/utils/permitStateMachine';
 import { useAuthStore } from './authStore';
 
@@ -44,6 +67,7 @@ export const usePlatformStore = defineStore('platform', () => {
   const loading = ref(false);
   const initialized = ref(false);
   const errorMessage = ref<string | null>(null);
+  const snapshotRef = ref<SafeSiteDatabase | null>(null);
 
   const sites = ref<ConstructionSite[]>([]);
   const zones = ref<WorkZone[]>([]);
@@ -53,6 +77,22 @@ export const usePlatformStore = defineStore('platform', () => {
   const trainings = ref<TrainingRecord[]>([]);
   const qualificationRules = ref<QualificationRule[]>([]);
   const checklistTemplates = ref<ChecklistTemplateItem[]>([]);
+  // Day 2 Collections
+  const workTypes = ref<WorkType[]>([]);
+  const workRoles = ref<WorkRole[]>([]);
+  const trainingCourses = ref<TrainingCourse[]>([]);
+  const trainingEnrollments = ref<TrainingEnrollment[]>([]);
+  const trainingAttendances = ref<TrainingAttendance[]>([]);
+  const trainingAssessments = ref<TrainingAssessment[]>([]);
+  const skillCertifications = ref<SkillCertification[]>([]);
+  const staffingRatioRules = ref<StaffingRatioRule[]>([]);
+  const safetyStaffAssignments = ref<SafetyStaffAssignment[]>([]);
+  const accessRules = ref<AccessRule[]>([]);
+  const accessCards = ref<AccessCard[]>([]);
+  const dailyWorkPlans = ref<DailyWorkPlan[]>([]);
+  const nightWorkApplications = ref<NightWorkApplication[]>([]);
+  const informationProtectionRules = ref<InformationProtectionRule[]>([]);
+  // Existing Collections
   const hazardNotifications = ref<HazardNotification[]>([]);
   const toolboxMeetings = ref<ToolboxMeeting[]>([]);
   const coordinationMeetings = ref<CoordinationMeeting[]>([]);
@@ -65,6 +105,7 @@ export const usePlatformStore = defineStore('platform', () => {
   const auditLogs = ref<AuditLog[]>([]);
 
   function applySnapshot(db: SafeSiteDatabase) {
+    snapshotRef.value = db;
     sites.value = db.sites;
     zones.value = db.zones;
     contractors.value = db.contractors;
@@ -73,6 +114,20 @@ export const usePlatformStore = defineStore('platform', () => {
     trainings.value = db.trainings;
     qualificationRules.value = db.qualificationRules;
     checklistTemplates.value = db.checklistTemplates;
+    workTypes.value = db.workTypes;
+    workRoles.value = db.workRoles;
+    trainingCourses.value = db.trainingCourses;
+    trainingEnrollments.value = db.trainingEnrollments;
+    trainingAttendances.value = db.trainingAttendances;
+    trainingAssessments.value = db.trainingAssessments;
+    skillCertifications.value = db.skillCertifications;
+    staffingRatioRules.value = db.staffingRatioRules;
+    safetyStaffAssignments.value = db.safetyStaffAssignments;
+    accessRules.value = db.accessRules;
+    accessCards.value = db.accessCards;
+    dailyWorkPlans.value = db.dailyWorkPlans;
+    nightWorkApplications.value = db.nightWorkApplications;
+    informationProtectionRules.value = db.informationProtectionRules;
     hazardNotifications.value = db.hazardNotifications;
     toolboxMeetings.value = db.toolboxMeetings;
     coordinationMeetings.value = db.coordinationMeetings;
@@ -174,7 +229,17 @@ export const usePlatformStore = defineStore('platform', () => {
     return list;
   });
 
-  // Lookup helpers
+  const scopedEnrollments = computed(() => {
+    const workerIds = new Set(scopedWorkers.value.map((w) => w.id));
+    return trainingEnrollments.value.filter((e) => workerIds.has(e.workerId));
+  });
+
+  const scopedCertifications = computed(() => {
+    const workerIds = new Set(scopedWorkers.value.map((w) => w.id));
+    return skillCertifications.value.filter((c) => workerIds.has(c.workerId));
+  });
+
+  // Lookup & Engine evaluation helpers
   function getContractorName(id: string | null | undefined): string {
     if (!id) return '—';
     return contractors.value.find((c) => c.id === id)?.companyName ?? id;
@@ -194,7 +259,38 @@ export const usePlatformStore = defineStore('platform', () => {
     return workers.value.find((w) => w.id === id);
   }
 
-  // Domain actions delegating to async Services and syncing snapshot
+  function getWorkRoleName(roleId: string): string {
+    return workRoles.value.find((r) => r.id === roleId)?.name ?? roleId;
+  }
+
+  function getCourseName(courseId: string): string {
+    return trainingCourses.value.find((c) => c.id === courseId)?.courseName ?? courseId;
+  }
+
+  function evaluateQualification(workerId: string, workType: PermitWorkType, workRoleId: string) {
+    const worker = getWorkerById(workerId);
+    if (!worker) return null;
+    return evaluateWorkerQualification({
+      worker,
+      workType,
+      workRoleId,
+      rules: qualificationRules.value,
+      certificates: certificates.value,
+      trainings: trainings.value,
+      courses: trainingCourses.value,
+      enrollments: trainingEnrollments.value,
+      assessments: trainingAssessments.value,
+      certifications: skillCertifications.value,
+    });
+  }
+
+  function evaluateAccess(workerId: string) {
+    const worker = getWorkerById(workerId);
+    if (!worker || !snapshotRef.value) return null;
+    return evaluateAccessEligibility(worker, snapshotRef.value);
+  }
+
+  // Domain actions delegating to async Services
   async function createContractor(payload: ContractorPayload) {
     const created = await contractorService.create(payload, auth.actorContext);
     await hydrate();
@@ -321,6 +417,121 @@ export const usePlatformStore = defineStore('platform', () => {
     return updated;
   }
 
+  // Day 2 Training & Certification actions
+  async function createTrainingCourse(input: CreateCourseInput) {
+    const created = await trainingService.createCourse(input, auth.actorContext);
+    await hydrate();
+    return created;
+  }
+
+  async function updateCoursePassingScore(courseId: string, passingScore: number, ruleVersion: string) {
+    const updated = await trainingService.updateCoursePassingScore(
+      courseId,
+      passingScore,
+      ruleVersion,
+      auth.actorContext
+    );
+    await hydrate();
+    return updated;
+  }
+
+  async function enrollWorkerInCourse(courseId: string, workerId: string, workRoleId: string) {
+    const created = await trainingService.enrollWorker(courseId, workerId, workRoleId, auth.actorContext);
+    await hydrate();
+    return created;
+  }
+
+  async function approveEnrollmentEligibility(enrollmentId: string, remark: string) {
+    const updated = await trainingService.approveEligibility(enrollmentId, remark, auth.actorContext);
+    await hydrate();
+    return updated;
+  }
+
+  async function recordTrainingAttendance(
+    enrollmentId: string,
+    sessionType: 'CLASSROOM' | 'PRACTICAL',
+    hours: number
+  ) {
+    const res = await trainingService.recordAttendance(enrollmentId, sessionType, hours, auth.actorContext);
+    await hydrate();
+    return res;
+  }
+
+  async function submitTrainingAssessment(
+    enrollmentId: string,
+    writtenScore: number,
+    practicalScore: number | null,
+    remark: string
+  ) {
+    const res = await trainingService.submitAssessment(
+      enrollmentId,
+      writtenScore,
+      practicalScore,
+      remark,
+      auth.actorContext
+    );
+    await hydrate();
+    return res;
+  }
+
+  async function issueSkillCertification(enrollmentId: string, customExpiryDate: string | null) {
+    const cert = await trainingService.issueSkillCertification(
+      enrollmentId,
+      customExpiryDate,
+      auth.actorContext
+    );
+    await hydrate();
+    return cert;
+  }
+
+  async function setSkillCertificationStatus(
+    certificationId: string,
+    status: 'ACTIVE' | 'SUSPENDED',
+    reason: string
+  ) {
+    const updated = await trainingService.setCertificationStatus(
+      certificationId,
+      status,
+      reason,
+      auth.actorContext
+    );
+    await hydrate();
+    return updated;
+  }
+
+  // Day 2 Three-Tier Safety Management actions
+  async function updateStaffingRatioRule(
+    ruleId: string,
+    patch: Partial<Pick<StaffingRatioRule, 'workersPerManager' | 'countingScope' | 'ruleVersion' | 'shift' | 'zoneId'>>
+  ) {
+    const updated = await threeTierSafetyService.updateStaffingRule(ruleId, patch, auth.actorContext);
+    await hydrate();
+    return updated;
+  }
+
+  async function addSafetyStaffAssignment(payload: {
+    siteId: string;
+    tier: SafetyManagementTierLevel;
+    personId?: string;
+    personName: string;
+    title: string;
+    organization: string;
+    contractorId: string | null;
+    zoneId: string;
+    shift: WorkShift;
+  }) {
+    const created = await threeTierSafetyService.addStaffAssignment(payload, auth.actorContext);
+    await hydrate();
+    return created;
+  }
+
+  async function toggleSafetyStaffDuty(assignmentId: string, isOnDuty: boolean) {
+    const updated = await threeTierSafetyService.toggleStaffDuty(assignmentId, isOnDuty, auth.actorContext);
+    await hydrate();
+    return updated;
+  }
+
+  // System settings actions
   async function addChecklistTemplate(item: Omit<ChecklistTemplateItem, 'id'>) {
     const created = await systemService.addChecklistTemplate(item, auth.actorContext);
     await hydrate();
@@ -350,6 +561,7 @@ export const usePlatformStore = defineStore('platform', () => {
     loading,
     initialized,
     errorMessage,
+    snapshotRef,
     sites,
     zones,
     contractors,
@@ -358,6 +570,20 @@ export const usePlatformStore = defineStore('platform', () => {
     trainings,
     qualificationRules,
     checklistTemplates,
+    workTypes,
+    workRoles,
+    trainingCourses,
+    trainingEnrollments,
+    trainingAttendances,
+    trainingAssessments,
+    skillCertifications,
+    staffingRatioRules,
+    safetyStaffAssignments,
+    accessRules,
+    accessCards,
+    dailyWorkPlans,
+    nightWorkApplications,
+    informationProtectionRules,
     hazardNotifications,
     toolboxMeetings,
     coordinationMeetings,
@@ -375,11 +601,17 @@ export const usePlatformStore = defineStore('platform', () => {
     scopedDefects,
     scopedAlerts,
     scopedIncidents,
+    scopedEnrollments,
+    scopedCertifications,
     hydrate,
     getContractorName,
     getZoneName,
     getZoneCode,
     getWorkerById,
+    getWorkRoleName,
+    getCourseName,
+    evaluateQualification,
+    evaluateAccess,
     createContractor,
     updateContractor,
     createWorker,
@@ -397,6 +629,17 @@ export const usePlatformStore = defineStore('platform', () => {
     startDefectImprovement,
     submitDefectImprovement,
     reviewDefect,
+    createTrainingCourse,
+    updateCoursePassingScore,
+    enrollWorkerInCourse,
+    approveEnrollmentEligibility,
+    recordTrainingAttendance,
+    submitTrainingAssessment,
+    issueSkillCertification,
+    setSkillCertificationStatus,
+    updateStaffingRatioRule,
+    addSafetyStaffAssignment,
+    toggleSafetyStaffDuty,
     addChecklistTemplate,
     deleteChecklistTemplate,
     updateQualificationRule,

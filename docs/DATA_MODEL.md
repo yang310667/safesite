@@ -52,3 +52,19 @@
 - 主流程：`REPORTED`（新通報）→ `ASSIGNED`（已指派）→ `IN_PROGRESS`（改善中）→ `PENDING_REVIEW`（待複查）→ `CLOSED`（已結案）
 - 複查退回：`PENDING_REVIEW` → `IN_PROGRESS`
 - 獨立逾期判斷：`isDefectOverdue(defect)` = `status !== 'CLOSED'` 且 `dueDate < now`，作為獨立警示徽章顯示，不覆蓋 `status`。
+
+---
+
+## 4. Day 2 擴充資料模型（Schema Version 2）
+
+透過 `storageRepository.ts` 之 `migrateV1ToV2()` 無損遷移，保留所有 v1 資料並擴充以下 23 個模型：
+
+| 類別 | 新增／擴充模型 | 核心用途與關聯 |
+| :--- | :--- | :--- |
+| 教育訓練與認證 | `TrainingCourse`, `TrainingEnrollment`, `TrainingAttendance`, `TrainingAssessment`, `SkillCertification` | 獨立管理課程、報名審查、出席、測驗成績與數位技能認證，保留 `passingScoreSnapshot` 與 `ruleVersion` |
+| 作業角色資格引擎 | `WorkType`, `WorkRole`, `QualificationRule`, `QualificationEvaluation` | 支援 10 大作業類型 × 角色資格規則，輸出 8 種細分狀態供資格矩陣與 PTW 強制驗證 |
+| 三級安全管理 | `SafetyManagementTier`, `StaffingRatioRule`, `SafetyStaffAssignment` | 獨立登錄三級在班管理人員（`personId` 去重）與可設定監工比規則 |
+| 工作證與進場 | `AccessCard`, `AccessCardApplication`, `AccessRule`, `AccessEvaluation` | 獨立判定人員工作證進場資格，與高風險作業資格分離 |
+| 每日與夜間施工 | `DailyWorkPlan`, `NightWorkApplication`, `ExitConfirmation` | 支援每日施工整合與夜間施工個別離場確認（串接 Action Center） |
+| PIP 資訊保護 | `InformationProtectionRule`, `AttachmentAuthorization`, `ViolationRecord` | 工區資訊管制等級、附件來源授權與人工審核違規調查紀錄 |
+| 戰情決策待辦 | `ActionItem` | Action Center 統一異常待辦結構（具 `dedupKey` 防重複機制） |

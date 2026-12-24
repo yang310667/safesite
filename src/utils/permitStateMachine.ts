@@ -44,6 +44,20 @@ const ALLOWED_TRANSITIONS: Record<PermitStatus, Partial<Record<PermitAction, Per
   CANCELLED: {},
 };
 
+const TIER2_ACTIONS: PermitAction[] = [
+  'SUBMIT',
+  'APPROVE',
+  'RETURN',
+  'REJECT',
+  'SUSPEND',
+  'RESUME',
+  'CONFIRM_CLOSE',
+  'CANCEL',
+  'MARK_OVERDUE',
+];
+
+const TIER1_ACTIONS: PermitAction[] = ['SUBMIT', 'START', 'SUBMIT_COMPLETION', 'CANCEL'];
+
 const ROLE_ALLOWED_ACTIONS: Record<Role, PermitAction[]> = {
   ADMIN: [
     'SUBMIT',
@@ -58,19 +72,12 @@ const ROLE_ALLOWED_ACTIONS: Record<Role, PermitAction[]> = {
     'CANCEL',
     'MARK_OVERDUE',
   ],
-  EHS_OFFICER: [
-    'SUBMIT',
-    'APPROVE',
-    'RETURN',
-    'REJECT',
-    'SUSPEND',
-    'RESUME',
-    'CONFIRM_CLOSE',
-    'CANCEL',
-    'MARK_OVERDUE',
-  ],
-  CONTRACTOR: ['SUBMIT', 'START', 'SUBMIT_COMPLETION', 'CANCEL'],
+  EHS_OFFICER: TIER2_ACTIONS,
+  TIER2_SAFETY_MANAGER: TIER2_ACTIONS,
+  CONTRACTOR: TIER1_ACTIONS,
+  TIER1_CONTRACTOR_MANAGER: TIER1_ACTIONS,
   MANAGER: [],
+  TIER3_OWNER_MANAGER: [],
 };
 
 export function getNextPermitStatus(current: PermitStatus, action: PermitAction): PermitStatus | null {

@@ -4,6 +4,7 @@ import {
   appendAuditLog,
   assertNotReadOnly,
   generateEntityId,
+  isSafetyApproverRole,
   runMockRequest,
   ServiceError,
   type ActorContext,
@@ -16,8 +17,8 @@ export const systemService = {
 
   async resetDemoData(actor: ActorContext): Promise<SafeSiteDatabase> {
     assertNotReadOnly(actor);
-    if (actor.actorRole !== 'ADMIN' && actor.actorRole !== 'EHS_OFFICER') {
-      throw new ServiceError('僅系統管理員或工安管理人員可重置 Demo 資料。', 'FORBIDDEN');
+    if (!isSafetyApproverRole(actor.actorRole)) {
+      throw new ServiceError('僅系統管理員或第二級安全管理人員可重置 Demo 資料。', 'FORBIDDEN');
     }
     const fresh = await storageRepository.resetDatabase();
     return fresh;
@@ -28,7 +29,7 @@ export const systemService = {
     actor: ActorContext
   ): Promise<ChecklistTemplateItem> {
     assertNotReadOnly(actor);
-    if (actor.actorRole !== 'ADMIN' && actor.actorRole !== 'EHS_OFFICER') {
+    if (!isSafetyApproverRole(actor.actorRole)) {
       throw new ServiceError('無權限修改作業許可檢查表範本。', 'FORBIDDEN');
     }
     return runMockRequest((db) => {
@@ -52,7 +53,7 @@ export const systemService = {
 
   async deleteChecklistTemplate(id: string, actor: ActorContext): Promise<void> {
     assertNotReadOnly(actor);
-    if (actor.actorRole !== 'ADMIN' && actor.actorRole !== 'EHS_OFFICER') {
+    if (!isSafetyApproverRole(actor.actorRole)) {
       throw new ServiceError('無權限刪除檢查表範本項目。', 'FORBIDDEN');
     }
     return runMockRequest((db) => {
@@ -75,7 +76,7 @@ export const systemService = {
     actor: ActorContext
   ): Promise<QualificationRule> {
     assertNotReadOnly(actor);
-    if (actor.actorRole !== 'ADMIN' && actor.actorRole !== 'EHS_OFFICER') {
+    if (!isSafetyApproverRole(actor.actorRole)) {
       throw new ServiceError('無權限調整證照與訓練有效期規則。', 'FORBIDDEN');
     }
     return runMockRequest((db) => {

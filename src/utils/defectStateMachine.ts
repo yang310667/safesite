@@ -23,8 +23,11 @@ const ALLOWED_DEFECT_TRANSITIONS: Record<DefectStatus, Partial<Record<DefectActi
 const ROLE_DEFECT_ACTIONS: Record<Role, DefectAction[]> = {
   ADMIN: ['REPORT', 'ASSIGN', 'START_FIX', 'SUBMIT_FIX', 'REVIEW_APPROVE', 'REVIEW_REJECT'],
   EHS_OFFICER: ['REPORT', 'ASSIGN', 'REVIEW_APPROVE', 'REVIEW_REJECT'],
+  TIER2_SAFETY_MANAGER: ['REPORT', 'ASSIGN', 'REVIEW_APPROVE', 'REVIEW_REJECT'],
   CONTRACTOR: ['START_FIX', 'SUBMIT_FIX'],
+  TIER1_CONTRACTOR_MANAGER: ['START_FIX', 'SUBMIT_FIX'],
   MANAGER: [],
+  TIER3_OWNER_MANAGER: [],
 };
 
 export function getNextDefectStatus(current: DefectStatus, action: DefectAction): DefectStatus | null {
@@ -42,7 +45,6 @@ export function isDefectOverdue(defect: SafetyDefect): boolean {
   if (defect.status === 'CLOSED') return false;
   const due = new Date(defect.dueDate);
   if (Number.isNaN(due.getTime())) return false;
-  // Treat dueDate end-of-day as deadline
   due.setHours(23, 59, 59, 999);
   return due.getTime() < Date.now();
 }

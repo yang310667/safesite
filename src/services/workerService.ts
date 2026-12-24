@@ -4,12 +4,13 @@ import type {
   Worker,
   WorkerCertificate,
 } from '@/types';
-import { nowIso } from '@/utils/date';
+import { nowIso, offsetDateOnly } from '@/utils/date';
 import { checkWorkerPermitEligibility, type WorkerQualificationCheck } from '@/utils/qualification';
 import {
   appendAuditLog,
   assertNotReadOnly,
   generateEntityId,
+  isContractorScopedRole,
   runMockRequest,
   ServiceError,
   type ActorContext,
@@ -38,7 +39,7 @@ export const workerService = {
   }> {
     return runMockRequest((db) => {
       const workers =
-        actor?.actorRole === 'CONTRACTOR' && actor.actorContractorId
+        actor && isContractorScopedRole(actor.actorRole) && actor.actorContractorId
           ? db.workers.filter((w) => w.contractorId === actor.actorContractorId)
           : db.workers;
       const workerIds = new Set(workers.map((w) => w.id));
@@ -52,7 +53,7 @@ export const workerService = {
 
   async createWorker(payload: WorkerPayload, actor: ActorContext): Promise<Worker> {
     assertNotReadOnly(actor);
-    if (actor.actorRole === 'CONTRACTOR' && payload.contractorId !== actor.actorContractorId) {
+    if (isContractorScopedRole(actor.actorRole) && payload.contractorId !== actor.actorContractorId) {
       throw new ServiceError('承攬商僅可新增所屬公司的施工人員。', 'FORBIDDEN');
     }
     if (!payload.name.trim()) throw new ServiceError('請填寫人員姓名');
@@ -65,6 +66,7 @@ export const workerService = {
       const created: Worker = {
         ...payload,
         id,
+        shift: payload.shift ?? 'DAY',
         employeeCode: payload.employeeCode?.trim() || `FAB-${seq}`,
         qrToken: `SAFESITE-QR-${id}-FABX1`,
         status: payload.entryStatus,
@@ -74,6 +76,31 @@ export const workerService = {
         updatedBy: actor.actorName,
       };
       db.workers.push(created);
+
+      // Issue a corresponding general AccessCard if entryStatus === 'QUALIFIED'
+      if (created.entryStatus === 'QUALIFIED') {
+        db.accessCards.push({
+          id: generateEntityId('CARD'),
+          cardNo: `WC-2026-${seq}`,
+          workerId: created.id,
+          cardType: 'GENERAL_WORK',
+          allowedZoneIds: [created.zoneId],
+          validFrom: offsetDateOnly(0),
+          validTo: offsetDateOnly(180),
+          documentsVerified: true,
+          ppeConfirmed: true,
+          escortName: null,
+          entryRestricted: false,
+          restrictionReason: '',
+          ruleVersion: 'v2.0',
+          status: 'ACTIVE',
+          createdAt: now,
+          createdBy: actor.actorName,
+          updatedAt: now,
+          updatedBy: actor.actorName,
+        });
+      }
+
       appendAuditLog(
         db,
         actor,
@@ -97,11 +124,11 @@ export const workerService = {
       const idx = db.workers.findIndex((w) => w.id === id);
       if (idx === -1) throw new ServiceError('找不到指定的施工人員', 'NOT_FOUND');
       const target = db.workers[idx];
-      if (actor.actorRole === 'CONTRACTOR' && target.contractorId !== actor.actorContractorId) {
+      if (isContractorScopedRole(actor.actorRole) && target.contractorId !== actor.actorContractorId) {
         throw new ServiceError('承攬商不得修改其他承攬商所屬人員資料。', 'FORBIDDEN');
       }
       if (
-        actor.actorRole === 'CONTRACTOR' &&
+        isContractorScopedRole(actor.actorRole) &&
         patch.contractorId &&
         patch.contractorId !== actor.actorContractorId
       ) {
@@ -137,7 +164,7 @@ export const workerService = {
       const idx = db.workers.findIndex((w) => w.id === id);
       if (idx === -1) throw new ServiceError('找不到指定的施工人員', 'NOT_FOUND');
       const target = db.workers[idx];
-      if (actor.actorRole === 'CONTRACTOR' && target.contractorId !== actor.actorContractorId) {
+      if (isContractorScopedRole(actor.actorRole) && target.contractorId !== actor.actorContractorId) {
         throw new ServiceError('承攬商僅可操作自身所屬人員之進出模擬。', 'FORBIDDEN');
       }
       if (action === 'CHECK_IN' && target.entryStatus !== 'QUALIFIED') {
@@ -175,7 +202,7 @@ export const workerService = {
     return runMockRequest((db) => {
       const worker = db.workers.find((w) => w.id === payload.workerId);
       if (!worker) throw new ServiceError('找不到對應人員', 'NOT_FOUND');
-      if (actor.actorRole === 'CONTRACTOR' && worker.contractorId !== actor.actorContractorId) {
+      if (isContractorScopedRole(actor.actorRole) && worker.contractorId !== actor.actorContractorId) {
         throw new ServiceError('承攬商不得為其他公司人員新增證照紀錄。', 'FORBIDDEN');
       }
       const now = nowIso();
@@ -206,7 +233,7 @@ export const workerService = {
     return runMockRequest((db) => {
       const worker = db.workers.find((w) => w.id === payload.workerId);
       if (!worker) throw new ServiceError('找不到對應人員', 'NOT_FOUND');
-      if (actor.actorRole === 'CONTRACTOR' && worker.contractorId !== actor.actorContractorId) {
+      if (isContractorScopedRole(actor.actorRole) && worker.contractorId !== actor.actorContractorId) {
         throw new ServiceError('承攬商不得為其他公司人員新增訓練紀錄。', 'FORBIDDEN');
       }
       const now = nowIso();

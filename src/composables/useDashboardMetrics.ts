@@ -1,13 +1,42 @@
 import { computed } from 'vue';
 import type { PermitStatus, PermitWorkType, RiskLevel } from '@/types';
+import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { isDefectDueSoon, isDefectOverdue } from '@/utils/defectStateMachine';
 import { isSameDay, offsetDateOnly } from '@/utils/date';
 import { evaluateRecordExpiry } from '@/utils/qualification';
+import { evaluateThreeTierStaffing } from '@/services/threeTierSafetyService';
+import { buildActionCenterItems } from '@/services/actionCenterService';
 import { PERMIT_STATUS_META, PERMIT_WORK_TYPE_META, RISK_LEVEL_META } from '@/constants/safety';
 
 export function useDashboardMetrics() {
+  const auth = useAuthStore();
   const store = usePlatformStore();
+
+  // Workers with qualification / access anomaly (used by Dashboard KPI #3 & Drill-down)
+  const qualificationIssueWorkerIds = computed(() => {
+    const ids = new Set<string>();
+    for (const w of store.scopedWorkers) {
+      const access = store.evaluateAccess(w.id);
+      if (access && access.status !== 'ELIGIBLE') {
+        ids.add(w.id);
+        continue;
+      }
+      if (w.entryStatus !== 'QUALIFIED') {
+        ids.add(w.id);
+        continue;
+      }
+      const hasFailedOrExpiredEnr = store.trainingEnrollments.some(
+        (e) =>
+          e.workerId === w.id &&
+          (e.status === 'EXAM_FAILED' || e.status === 'EXPIRED' || e.status === 'SUSPENDED')
+      );
+      if (hasFailedOrExpiredEnr) {
+        ids.add(w.id);
+      }
+    }
+    return ids;
+  });
 
   const kpis = computed(() => {
     const workers = store.scopedWorkers;
@@ -31,7 +60,12 @@ export function useDashboardMetrics() {
     const pendingPermitsCount = permits.filter((p) => p.status === 'PENDING_APPROVAL').length;
     const inProgressPermitsCount = permits.filter((p) => p.status === 'IN_PROGRESS').length;
 
+    const qualificationIssueCount = qualificationIssueWorkerIds.value.size;
+
     const openDefectsCount = defects.filter((d) => d.status !== 'CLOSED').length;
+    const majorOpenDefectsCount = defects.filter(
+      (d) => d.status !== 'CLOSED' && (d.riskLevel === 'CRITICAL' || d.riskLevel === 'HIGH')
+    ).length;
     const overdueDefectsCount = defects.filter((d) => isDefectOverdue(d)).length;
     const closedDefectsCount = defects.filter((d) => d.status === 'CLOSED').length;
     const defectCompletionRate =
@@ -58,7 +92,9 @@ export function useDashboardMetrics() {
       todayPermitsCount,
       pendingPermitsCount,
       inProgressPermitsCount,
+      qualificationIssueCount,
       openDefectsCount,
+      majorOpenDefectsCount,
       overdueDefectsCount,
       todayAlertsCount,
       defectCompletionRate,
@@ -66,7 +102,51 @@ export function useDashboardMetrics() {
     };
   });
 
-  // Chart 1: 近七日缺失發現及改善趨勢
+  // Day 2 Three-Tier Safety Management Overview
+  const threeTierStaffing = computed(() => {
+    if (!store.snapshotRef) {
+      return { tiers: [], zoneBreakdown: [], totalShortage: 0 };
+    }
+    return evaluateThreeTierStaffing(store.snapshotRef, {
+      zoneId: auth.activeZoneId,
+      contractorId: auth.isContractor ? auth.activeContractorId : undefined,
+    });
+  });
+
+  // Day 2 Action Center (Deduplicated & Prioritized)
+  const actionCenterItems = computed(() => {
+    if (!store.snapshotRef) return [];
+    return buildActionCenterItems(store.snapshotRef, {
+      zoneId: auth.activeZoneId,
+      contractorId: auth.isContractor ? auth.activeContractorId : undefined,
+    });
+  });
+
+  // Day 2 Contractor Safety Overview Table
+  const contractorSafetyOverview = computed(() => {
+    return store.scopedContractors.map((c) => {
+      const cWorkers = store.scopedWorkers.filter((w) => w.contractorId === c.id);
+      const onSiteCount = cWorkers.filter((w) => w.isOnSite).length;
+      const qualIssueCount = cWorkers.filter((w) => qualificationIssueWorkerIds.value.has(w.id)).length;
+      const cDefects = store.scopedDefects.filter((d) => d.contractorId === c.id);
+      const openDefects = cDefects.filter((d) => d.status !== 'CLOSED').length;
+      const overdueDefects = cDefects.filter((d) => isDefectOverdue(d)).length;
+      return {
+        id: c.id,
+        code: c.code,
+        companyName: c.companyName,
+        tier: c.tier,
+        status: c.status,
+        onSiteCount,
+        totalWorkers: cWorkers.length,
+        qualIssueCount,
+        openDefects,
+        overdueDefects,
+      };
+    });
+  });
+
+  // Statistical charts (now served on /reports so Dashboard stays focused & low-density!)
   const defectTrend7Days = computed(() => {
     const dates = Array.from({ length: 7 }, (_, i) => offsetDateOnly(-(6 - i)));
     const foundCounts = dates.map(
@@ -85,16 +165,16 @@ export function useDashboardMetrics() {
     };
   });
 
-  // Chart 2: 高風險作業類型分布
   const permitWorkTypeDistribution = computed(() => {
     const types = Object.keys(PERMIT_WORK_TYPE_META) as PermitWorkType[];
-    return types.map((wt) => ({
-      name: PERMIT_WORK_TYPE_META[wt].label,
-      value: store.scopedPermits.filter((p) => p.workTypes.includes(wt)).length,
-    }));
+    return types
+      .map((wt) => ({
+        name: PERMIT_WORK_TYPE_META[wt].label,
+        value: store.scopedPermits.filter((p) => p.workTypes.includes(wt)).length,
+      }))
+      .filter((x) => x.value > 0);
   });
 
-  // Chart 3: 各工區缺失分布
   const defectsByZone = computed(() => {
     return store.zones.map((z) => {
       const zoneDefects = store.scopedDefects.filter((d) => d.zoneId === z.id);
@@ -107,7 +187,6 @@ export function useDashboardMetrics() {
     });
   });
 
-  // Chart 4: 承攬商缺失統計
   const defectsByContractor = computed(() => {
     return store.scopedContractors.map((c) => {
       const list = store.scopedDefects.filter((d) => d.contractorId === c.id);
@@ -120,7 +199,6 @@ export function useDashboardMetrics() {
     });
   });
 
-  // Chart 5: 缺失風險等級分布
   const defectsByRisk = computed(() => {
     const levels: RiskLevel[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
     return levels.map((lvl) => ({
@@ -130,7 +208,6 @@ export function useDashboardMetrics() {
     }));
   });
 
-  // Chart 6: 作業許可審核狀態分布
   const permitsByStatus = computed(() => {
     const statuses: PermitStatus[] = [
       'DRAFT',
@@ -151,94 +228,24 @@ export function useDashboardMetrics() {
       .filter((item) => item.value > 0);
   });
 
-  // Operational widgets
-  const pendingTasks = computed(() => {
-    const items: Array<{
-      id: string;
-      type: 'PTW_APPROVAL' | 'PTW_COMPLETION' | 'DEFECT_REVIEW' | 'DEFECT_OVERDUE';
-      title: string;
-      subtitle: string;
-      route: string;
-      severity: 'critical' | 'warning' | 'info';
-    }> = [];
-
-    store.scopedPermits
-      .filter((p) => p.status === 'PENDING_APPROVAL')
-      .forEach((p) => {
-        items.push({
-          id: `TASK-${p.id}`,
-          type: 'PTW_APPROVAL',
-          title: `[待審核] ${p.permitNo} ${p.title}`,
-          subtitle: `${store.getContractorName(p.contractorId)} · ${store.getZoneCode(p.zoneId)}`,
-          route: '/permits',
-          severity: 'warning',
-        });
-      });
-
-    store.scopedPermits
-      .filter((p) => p.status === 'PENDING_COMPLETION')
-      .forEach((p) => {
-        items.push({
-          id: `TASK-CMP-${p.id}`,
-          type: 'PTW_COMPLETION',
-          title: `[待完工確認] ${p.permitNo} ${p.title}`,
-          subtitle: `${store.getContractorName(p.contractorId)} · ${store.getZoneCode(p.zoneId)}`,
-          route: '/permits',
-          severity: 'info',
-        });
-      });
-
-    store.scopedDefects
-      .filter((d) => d.status === 'PENDING_REVIEW')
-      .forEach((d) => {
-        items.push({
-          id: `TASK-DEF-${d.id}`,
-          type: 'DEFECT_REVIEW',
-          title: `[缺失待複查] ${d.defectNo} ${d.description.slice(0, 26)}`,
-          subtitle: `${store.getContractorName(d.contractorId)} · 期限 ${d.dueDate}`,
-          route: '/defects',
-          severity: 'info',
-        });
-      });
-
-    store.scopedDefects
-      .filter((d) => isDefectOverdue(d))
-      .forEach((d) => {
-        items.push({
-          id: `TASK-OVD-${d.id}`,
-          type: 'DEFECT_OVERDUE',
-          title: `[已逾期缺失] ${d.defectNo} ${d.description.slice(0, 24)}`,
-          subtitle: `${store.getContractorName(d.contractorId)} · 期限 ${d.dueDate}`,
-          route: '/defects',
-          severity: 'critical',
-        });
-      });
-
-    return items;
-  });
-
   const dueSoonOrOverdueDefects = computed(() =>
     store.scopedDefects
       .filter((d) => isDefectOverdue(d) || isDefectDueSoon(d, 2))
       .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
   );
 
-  const todayWorkPlan = computed(() =>
-    store.scopedPermits
-      .filter((p) => isSameDay(p.startTime) || p.status === 'IN_PROGRESS')
-      .slice(0, 8)
-  );
-
   return {
     kpis,
+    qualificationIssueWorkerIds,
+    threeTierStaffing,
+    actionCenterItems,
+    contractorSafetyOverview,
     defectTrend7Days,
     permitWorkTypeDistribution,
     defectsByZone,
     defectsByContractor,
     defectsByRisk,
     permitsByStatus,
-    pendingTasks,
     dueSoonOrOverdueDefects,
-    todayWorkPlan,
   };
 }

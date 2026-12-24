@@ -405,7 +405,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { useQuasar, type QTableColumn } from 'quasar';
 import type {
   DefectStatus,
@@ -426,6 +427,7 @@ import PhotoUploader from '@/components/forms/PhotoUploader.vue';
 import DefectDetailDialog from './DefectDetailDialog.vue';
 
 const $q = useQuasar();
+const route = useRoute();
 const auth = useAuthStore();
 const store = usePlatformStore();
 
@@ -435,6 +437,19 @@ const defectSearch = ref('');
 const riskFilter = ref('ALL');
 const defectStatusFilter = ref('ALL');
 const onlyOverdue = ref(false);
+const onlyMajorOpen = ref(false);
+
+watch(
+  () => route.query,
+  (q) => {
+    onlyOverdue.value = q.overdue === '1';
+    onlyMajorOpen.value = q.severity === 'MAJOR' && q.open === '1';
+    if (q.severity === 'MAJOR' && q.open !== '1') {
+      onlyMajorOpen.value = true;
+    }
+  },
+  { immediate: true }
+);
 
 const detailOpen = ref(false);
 const selectedDefectId = ref<string | null>(null);
@@ -477,6 +492,9 @@ const defectStatusOptions = [
 const filteredDefects = computed(() => {
   const kw = defectSearch.value.trim().toLowerCase();
   return store.scopedDefects.filter((d) => {
+    if (onlyMajorOpen.value && (d.status === 'CLOSED' || (d.riskLevel !== 'CRITICAL' && d.riskLevel !== 'HIGH'))) {
+      return false;
+    }
     if (riskFilter.value !== 'ALL' && d.riskLevel !== riskFilter.value) return false;
     if (defectStatusFilter.value !== 'ALL' && d.status !== defectStatusFilter.value) return false;
     if (onlyOverdue.value && !isDefectOverdue(d)) return false;

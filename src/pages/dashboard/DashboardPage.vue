@@ -1,411 +1,382 @@
 <template>
   <div class="ss-page">
     <PageHeader
-      title="安全戰情中心 (Safety Control Center)"
-      subtitle="即時彙整工地人員進出、高風險作業許可、缺失改善閉環與安全預警指標（所有指標均由即時資料動態計算）"
-      :badge="auth.activeZoneId === 'ALL' ? '全工地總覽' : store.getZoneName(auth.activeZoneId)"
+      title="安全戰情中心 (Safety Command Overview)"
+      subtitle="採漸進式資訊揭露，聚焦今日異常、資格風險、三級管理人力與承攬商優先處置；歷史統計圖表已整合至統計與稽核報表"
+      :badge="auth.activeZoneId === 'ALL' ? '全工地視角' : store.getZoneName(auth.activeZoneId)"
     >
       <template #actions>
+        <q-btn
+          outline
+          color="grey-8"
+          icon="bar_chart"
+          label="歷史統計圖表"
+          to="/reports"
+        />
         <q-btn
           v-if="auth.canCreatePermit"
           unelevated
           color="primary"
           icon="add_task"
-          label="申請作業許可"
+          label="高風險作業許可"
           to="/permits"
-        />
-        <q-btn
-          v-if="auth.canCreateInspectionOrDefect"
-          outline
-          color="primary"
-          icon="fact_check"
-          label="巡檢與缺失管理"
-          to="/defects"
         />
       </template>
     </PageHeader>
 
-    <!-- 10 Dynamic KPI Cards -->
-    <div class="row q-col-gutter-sm q-mb-md">
-      <div
-        v-for="card in kpiCards"
-        :key="card.key"
-        class="col-6 col-sm-4 col-md-3 col-lg"
-        style="min-width: 180px"
-      >
+    <!-- Streamlined 4 Primary Clickable KPI Cards (Drill-down enabled) -->
+    <div class="row q-col-gutter-md q-mb-md">
+      <div v-for="card in primaryKpis" :key="card.key" class="col-12 col-sm-6 col-lg-3">
         <div
           class="ss-card q-pa-md full-height cursor-pointer ss-kpi-card"
-          @click="card.to && router.push(card.to)"
+          :class="{ 'ss-kpi-alert': card.isAlert }"
+          @click="router.push({ path: card.route, query: card.query })"
         >
-          <div class="row items-center justify-between no-wrap q-mb-xs">
-            <span class="text-caption text-grey-7 text-weight-medium ellipsis">{{ card.label }}</span>
-            <q-icon :name="card.icon" size="18px" :color="card.iconColor" />
+          <div class="row items-center justify-between no-wrap q-mb-sm">
+            <span class="text-body2 text-grey-7 text-weight-medium">{{ card.label }}</span>
+            <q-icon :name="card.icon" size="20px" :color="card.iconColor" />
           </div>
-          <div class="ss-kpi-value" :style="{ color: card.valueColor }">
-            {{ card.value }}
+          <div class="row items-baseline justify-between">
+            <div class="ss-kpi-value" :style="{ color: card.valueColor }">
+              {{ card.value }}
+            </div>
+            <span class="text-caption text-primary text-weight-medium row items-center">
+              查看明細 <q-icon name="chevron_right" size="15px" />
+            </span>
           </div>
-          <div class="text-caption text-grey-6 q-mt-xs ellipsis" style="font-size: 11px">
-            {{ card.hint }}
-          </div>
+          <div class="text-caption text-grey-6 q-mt-xs">{{ card.hint }}</div>
         </div>
       </div>
     </div>
 
-    <!-- Row 1 Charts: 7-Day Trend + Permit Work Type Distribution + Defect Risk Distribution -->
+    <!-- Action Center + Three-Tier Safety Management Overview -->
     <div class="row q-col-gutter-md q-mb-md">
-      <div class="col-12 col-lg-5">
+      <!-- Left: Action Center (Today's Priority Actions, Deduplicated) -->
+      <div class="col-12 col-lg-8">
         <div class="ss-card q-pa-md full-height">
-          <div class="row items-center justify-between q-mb-sm">
-            <div class="ss-section-title">近七日缺失發現及改善趨勢</div>
-            <span class="text-caption text-grey-6">動態統計</span>
+          <div class="row items-center justify-between q-col-gutter-sm q-mb-sm">
+            <div class="col-auto row items-center q-gutter-sm">
+              <div class="ss-section-title">今日優先處理事項 (Action Center)</div>
+              <q-badge
+                :color="criticalActionCount > 0 ? 'negative' : 'grey-7'"
+                :label="`共 ${filteredActionItems.length} 項（緊急 ${criticalActionCount}）`"
+              />
+            </div>
+            <div class="col-auto">
+              <q-select
+                v-model="actionCategoryFilter"
+                :options="actionCategoryOptions"
+                emit-value
+                map-options
+                outlined
+                dense
+                options-dense
+                style="min-width: 170px"
+              />
+            </div>
           </div>
-          <EChartBox :option="trendChartOption" height="250px" />
-        </div>
-      </div>
-      <div class="col-12 col-md-6 col-lg-4">
-        <div class="ss-card q-pa-md full-height">
-          <div class="row items-center justify-between q-mb-sm">
-            <div class="ss-section-title">高風險作業類型分布</div>
-            <span class="text-caption text-grey-6">含複選作業類型</span>
-          </div>
-          <EChartBox :option="workTypeChartOption" height="250px" />
-        </div>
-      </div>
-      <div class="col-12 col-md-6 col-lg-3">
-        <div class="ss-card q-pa-md full-height">
-          <div class="row items-center justify-between q-mb-sm">
-            <div class="ss-section-title">缺失風險等級分布</div>
-            <span class="text-caption text-grey-6">共 {{ store.scopedDefects.length }} 案</span>
-          </div>
-          <EChartBox :option="riskChartOption" height="250px" />
-        </div>
-      </div>
-    </div>
 
-    <!-- Row 2 Charts: Defects by Zone + Defects by Contractor + Permit Status -->
-    <div class="row q-col-gutter-md q-mb-md">
-      <div class="col-12 col-md-4">
-        <div class="ss-card q-pa-md full-height">
-          <div class="ss-section-title q-mb-sm">各工區缺失分布（未結案 vs 已結案）</div>
-          <EChartBox :option="zoneDefectChartOption" height="245px" />
-        </div>
-      </div>
-      <div class="col-12 col-md-4">
-        <div class="ss-card q-pa-md full-height">
-          <div class="ss-section-title q-mb-sm">承攬商缺失統計</div>
-          <EChartBox :option="contractorDefectChartOption" height="245px" />
-        </div>
-      </div>
-      <div class="col-12 col-md-4">
-        <div class="ss-card q-pa-md full-height">
-          <div class="ss-section-title q-mb-sm">作業許可審核狀態分布</div>
-          <EChartBox :option="permitStatusChartOption" height="245px" />
-        </div>
-      </div>
-    </div>
-
-    <!-- Row 3 Operational Panels -->
-    <div class="row q-col-gutter-md">
-      <!-- Pending Tasks + Overdue/Due Soon Defects -->
-      <div class="col-12 col-lg-4">
-        <div class="ss-card q-pa-md q-mb-md">
-          <div class="row items-center justify-between q-mb-sm">
-            <div class="ss-section-title">待處理事項</div>
-            <q-badge color="primary" :label="`${metrics.pendingTasks.value.length} 項`" />
-          </div>
-          <q-list dense separator v-if="metrics.pendingTasks.value.length > 0">
-            <q-item
-              v-for="task in metrics.pendingTasks.value.slice(0, 6)"
-              :key="task.id"
-              clickable
-              :to="task.route"
-              class="q-px-xs"
-            >
-              <q-item-section avatar style="min-width: 26px">
-                <q-icon
-                  :name="task.severity === 'critical' ? 'error' : 'schedule'"
-                  :color="task.severity === 'critical' ? 'negative' : 'warning'"
-                  size="18px"
-                />
-              </q-item-section>
-              <q-item-section>
-                <q-item-label class="text-caption text-weight-bold ellipsis">{{ task.title }}</q-item-label>
-                <q-item-label caption class="ellipsis">{{ task.subtitle }}</q-item-label>
-              </q-item-section>
-              <q-item-section side>
-                <q-icon name="chevron_right" size="16px" color="grey-5" />
-              </q-item-section>
-            </q-item>
-          </q-list>
-          <EmptyState v-else title="目前無待處理項目" icon="check_circle" />
-        </div>
-
-        <div class="ss-card q-pa-md">
-          <div class="row items-center justify-between q-mb-sm">
-            <div class="ss-section-title">即將逾期與逾期改善事項</div>
-            <q-badge color="negative" :label="`${metrics.dueSoonOrOverdueDefects.value.length} 筆`" />
-          </div>
-          <q-list dense separator v-if="metrics.dueSoonOrOverdueDefects.value.length > 0">
-            <q-item
-              v-for="def in metrics.dueSoonOrOverdueDefects.value.slice(0, 5)"
-              :key="def.id"
-              clickable
-              to="/defects"
-              class="q-px-xs"
-            >
-              <q-item-section>
-                <q-item-label class="text-caption text-weight-bold ellipsis">
-                  {{ def.defectNo }} · {{ def.description }}
-                </q-item-label>
-                <q-item-label caption>
-                  {{ store.getContractorName(def.contractorId) }} · 期限 {{ def.dueDate }}
-                </q-item-label>
-              </q-item-section>
-              <q-item-section side>
+          <q-table
+            v-if="filteredActionItems.length > 0"
+            flat
+            dense
+            class="ss-table-clean"
+            :rows="filteredActionItems"
+            :columns="actionColumns"
+            row-key="id"
+            :pagination="{ rowsPerPage: 7 }"
+          >
+            <template #body-cell-priority="props">
+              <q-td :props="props">
                 <q-badge
-                  :color="isDefectOverdue(def) ? 'negative' : 'warning'"
-                  :label="isDefectOverdue(def) ? '已逾期' : '即將到期'"
+                  :color="props.row.priority === 'CRITICAL' ? 'negative' : props.row.priority === 'HIGH' ? 'warning' : 'blue-grey-6'"
+                  :label="props.row.priority === 'CRITICAL' ? '緊急' : props.row.priority === 'HIGH' ? '優先' : '一般'"
                 />
-              </q-item-section>
-            </q-item>
-          </q-list>
-          <EmptyState v-else title="無逾期或即將逾期缺失" icon="verified" />
+              </q-td>
+            </template>
+            <template #body-cell-title="props">
+              <q-td :props="props">
+                <div class="text-weight-bold text-grey-9">{{ props.row.title }}</div>
+                <div class="text-caption text-grey-7 ellipsis" style="max-width: 360px">
+                  {{ props.row.description }}
+                </div>
+              </q-td>
+            </template>
+            <template #body-cell-dueDate="props">
+              <q-td :props="props" class="ss-mono text-caption">
+                {{ props.row.dueDate || '—' }}
+              </q-td>
+            </template>
+            <template #body-cell-action="props">
+              <q-td :props="props" class="text-right">
+                <q-btn
+                  flat
+                  dense
+                  size="sm"
+                  color="primary"
+                  icon-right="arrow_forward"
+                  label="前往處理"
+                  @click="router.push({ path: props.row.route, query: props.row.query })"
+                />
+              </q-td>
+            </template>
+          </q-table>
+          <EmptyState
+            v-else
+            icon="check_circle_outline"
+            title="目前篩選範圍內無待處理安全異常"
+            description="所有作業許可、管理人力、資格及缺失皆處於正常管制狀態。"
+          />
         </div>
       </div>
 
-      <!-- Today's Construction Plan & High-Risk Reminders -->
+      <!-- Right: Three-Tier Safety Management Overview -->
       <div class="col-12 col-lg-4">
-        <div class="ss-card q-pa-md full-height">
-          <div class="row items-center justify-between q-mb-sm">
-            <div class="ss-section-title">今日施工計畫與高風險作業提醒</div>
-            <q-btn flat dense size="sm" color="primary" label="全部許可" to="/permits" />
-          </div>
-          <q-list separator v-if="metrics.todayWorkPlan.value.length > 0">
-            <q-item
-              v-for="ptw in metrics.todayWorkPlan.value"
-              :key="ptw.id"
-              clickable
-              to="/permits"
-              class="q-px-xs q-py-sm"
-            >
-              <q-item-section>
-                <div class="row items-center q-gutter-xs q-mb-xs">
-                  <span class="ss-mono text-caption text-weight-bold text-primary">{{ ptw.permitNo }}</span>
-                  <StatusBadge
-                    :label="PERMIT_STATUS_META[ptw.status].label"
-                    :bg-hex="PERMIT_STATUS_META[ptw.status].bgHex"
-                    :text-hex="PERMIT_STATUS_META[ptw.status].textHex"
+        <div class="ss-card q-pa-md full-height column justify-between">
+          <div>
+            <div class="row items-center justify-between q-mb-sm">
+              <div class="ss-section-title">三級安全管理人力概況</div>
+              <q-btn flat dense size="sm" color="primary" label="人力與規則配置" to="/three-tier-safety" />
+            </div>
+            <div class="text-caption text-grey-6 q-mb-md">
+              依設定監工比規則與目前在場人數（{{ metrics.kpis.value.onSiteWorkerCount }} 人）即時試算，管理人員不重複計數。
+            </div>
+
+            <div class="q-gutter-sm">
+              <div
+                v-for="tier in metrics.threeTierStaffing.value.tiers"
+                :key="tier.tier"
+                class="q-pa-sm q-px-md rounded-borders ss-tier-box cursor-pointer"
+                :class="tier.staffShortage > 0 ? 'ss-tier-shortage' : 'bg-grey-1'"
+                @click="router.push('/three-tier-safety')"
+              >
+                <div class="row items-center justify-between q-mb-xs">
+                  <div class="text-body2 text-weight-bold text-grey-9">
+                    {{ SAFETY_MANAGEMENT_TIERS[tier.tier].title }}
+                  </div>
+                  <q-badge
+                    :color="tier.staffShortage > 0 ? 'negative' : 'positive'"
+                    :label="tier.staffShortage > 0 ? `缺口 ${tier.staffShortage} 人` : '人力充足'"
                   />
                 </div>
-                <q-item-label class="text-body2 text-weight-medium">{{ ptw.title }}</q-item-label>
-                <q-item-label caption>
-                  {{ store.getZoneCode(ptw.zoneId) }} · {{ store.getContractorName(ptw.contractorId) }} ·
-                  {{ formatDateTime(ptw.startTime).slice(11) }}~{{ formatDateTime(ptw.endTime).slice(11) }}
-                </q-item-label>
-              </q-item-section>
-            </q-item>
-          </q-list>
-          <EmptyState v-else title="今日尚無排定高風險作業" icon="event_available" />
-        </div>
-      </div>
-
-      <!-- Real-time Safety Events & Simulated Alerts -->
-      <div class="col-12 col-lg-4">
-        <div class="ss-card q-pa-md full-height">
-          <div class="row items-center justify-between q-mb-sm">
-            <div class="ss-section-title">即時安全事件與模擬告警</div>
-            <span class="ss-demo-badge">含模擬數據</span>
+                <div class="row items-center justify-between text-caption text-grey-7">
+                  <span>在班 {{ tier.actualStaff }} 人 / 試算需 {{ tier.requiredStaff }} 人</span>
+                  <span class="ss-mono">比例 1:{{ tier.workersPerManager }}</span>
+                </div>
+              </div>
+            </div>
           </div>
-          <q-list dense separator>
-            <q-item
-              v-for="inc in store.scopedIncidents.slice(0, 3)"
-              :key="inc.id"
-              class="q-px-xs q-py-sm"
-            >
-              <q-item-section avatar style="min-width: 28px">
-                <q-icon name="report_problem" color="negative" size="18px" />
-              </q-item-section>
-              <q-item-section>
-                <div class="row items-center q-gutter-xs">
-                  <span class="text-caption text-weight-bold">{{ inc.incidentNo }}</span>
-                  <RiskBadge :level="inc.severity" />
-                </div>
-                <q-item-label class="text-caption text-grey-9 q-mt-xs">{{ inc.summary }}</q-item-label>
-                <q-item-label caption>{{ formatDateTime(inc.occurredAt) }} · {{ store.getZoneCode(inc.zoneId) }}</q-item-label>
-              </q-item-section>
-            </q-item>
 
-            <q-item
-              v-for="alt in store.scopedAlerts.slice(0, 4)"
-              :key="alt.id"
-              class="q-px-xs q-py-sm"
-            >
-              <q-item-section avatar style="min-width: 28px">
-                <q-icon name="videocam" color="amber-9" size="18px" />
-              </q-item-section>
-              <q-item-section>
-                <div class="row items-center q-gutter-xs">
-                  <span class="text-caption text-weight-bold">{{ alt.alertNo }} ({{ alt.cameraCode }})</span>
-                  <q-badge outline color="blue-8" label="模擬 AI" />
-                </div>
-                <q-item-label caption>
-                  工區 {{ store.getZoneCode(alt.zoneId) }} · 信心值 {{ Math.round(alt.confidence * 100) }}% ·
-                  {{ formatDateTime(alt.occurredAt) }}
-                </q-item-label>
-              </q-item-section>
-              <q-item-section side>
-                <RiskBadge :level="alt.riskLevel" />
-              </q-item-section>
-            </q-item>
-          </q-list>
+          <div class="text-caption text-grey-6 q-mt-md q-pt-sm" style="border-top: 1px solid #e2e8f0">
+            * 監工比為 Demo 簡化試算公式（`ceil(在場人數 / 比例)`），正式規則須依企業核定計算範圍設定。
+          </div>
         </div>
       </div>
+    </div>
+
+    <!-- Bottom: Contractor Safety Overview Table -->
+    <div class="ss-card q-pa-md">
+      <div class="row items-center justify-between q-mb-sm">
+        <div>
+          <div class="ss-section-title">承攬商安全概況</div>
+          <div class="text-caption text-grey-6">快速辨識需要優先督導或資格異常較多的承攬商</div>
+        </div>
+        <q-btn flat dense size="sm" color="primary" label="全部承攬商管理" to="/contractors" />
+      </div>
+
+      <q-table
+        flat
+        dense
+        class="ss-table-clean"
+        :rows="metrics.contractorSafetyOverview.value"
+        :columns="contractorColumns"
+        row-key="id"
+        :pagination="{ rowsPerPage: 10 }"
+      >
+        <template #body-cell-companyName="props">
+          <q-td :props="props">
+            <span class="text-weight-bold text-grey-9">{{ props.row.companyName }}</span>
+            <span class="text-caption text-grey-6 ss-mono q-ml-xs">{{ props.row.code }}</span>
+          </q-td>
+        </template>
+        <template #body-cell-onSiteCount="props">
+          <q-td :props="props" class="text-center ss-mono">
+            <b>{{ props.row.onSiteCount }}</b> / {{ props.row.totalWorkers }}
+          </q-td>
+        </template>
+        <template #body-cell-qualIssueCount="props">
+          <q-td :props="props" class="text-center">
+            <q-btn
+              v-if="props.row.qualIssueCount > 0"
+              flat
+              dense
+              size="sm"
+              color="warning"
+              :label="`${props.row.qualIssueCount} 人異常`"
+              @click="router.push({ path: '/workers', query: { issue: '1', contractorId: props.row.id } })"
+            />
+            <span v-else class="text-caption text-grey-6">0</span>
+          </q-td>
+        </template>
+        <template #body-cell-openDefects="props">
+          <q-td :props="props" class="text-center ss-mono">
+            {{ props.row.openDefects }}
+          </q-td>
+        </template>
+        <template #body-cell-overdueDefects="props">
+          <q-td :props="props" class="text-center">
+            <q-badge v-if="props.row.overdueDefects > 0" color="negative" :label="`${props.row.overdueDefects} 案逾期`" />
+            <span v-else class="text-caption text-grey-6">0</span>
+          </q-td>
+        </template>
+        <template #body-cell-status="props">
+          <q-td :props="props">
+            <StatusBadge
+              :label="CONTRACTOR_STATUS_META[props.row.status as ContractorStatus].label"
+              :bg-hex="CONTRACTOR_STATUS_META[props.row.status as ContractorStatus].bgHex"
+              :text-hex="CONTRACTOR_STATUS_META[props.row.status as ContractorStatus].textHex"
+            />
+          </q-td>
+        </template>
+      </q-table>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import type { EChartsOption } from 'echarts';
-import PageHeader from '@/components/common/PageHeader.vue';
-import StatusBadge from '@/components/common/StatusBadge.vue';
-import RiskBadge from '@/components/common/RiskBadge.vue';
-import EmptyState from '@/components/common/EmptyState.vue';
-import EChartBox from '@/components/charts/EChartBox.vue';
+import type { QTableColumn } from 'quasar';
+import type { ActionItemCategory, ContractorStatus } from '@/types';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { useDashboardMetrics } from '@/composables/useDashboardMetrics';
-import { PERMIT_STATUS_META } from '@/constants/safety';
-import { isDefectOverdue } from '@/utils/defectStateMachine';
-import { formatDateTime } from '@/utils/date';
+import { CONTRACTOR_STATUS_META, SAFETY_MANAGEMENT_TIERS } from '@/constants/safety';
+import PageHeader from '@/components/common/PageHeader.vue';
+import StatusBadge from '@/components/common/StatusBadge.vue';
+import EmptyState from '@/components/common/EmptyState.vue';
 
 const router = useRouter();
 const auth = useAuthStore();
 const store = usePlatformStore();
 const metrics = useDashboardMetrics();
 
-const kpiCards = computed(() => {
+const actionCategoryFilter = ref<'ALL' | ActionItemCategory>('ALL');
+
+const actionCategoryOptions = [
+  { label: '全部異常類別', value: 'ALL' },
+  { label: '三級管理人力不足', value: 'STAFFING_SHORTAGE' },
+  { label: '作業許可待審核', value: 'PTW_PENDING_APPROVAL' },
+  { label: '缺失改善逾期', value: 'DEFECT_OVERDUE' },
+  { label: '重大未結案缺失', value: 'CRITICAL_DEFECT_OPEN' },
+  { label: '教育訓練／測驗異常', value: 'TRAINING_INCOMPLETE' },
+  { label: '人員資格／工作證異常', value: 'QUALIFICATION_MISSING' },
+  { label: '工作證逾期', value: 'ACCESS_CARD_EXPIRED' },
+  { label: '夜間施工離場待確認', value: 'NIGHT_WORK_EXIT_PENDING' },
+];
+
+const primaryKpis = computed(() => {
   const k = metrics.kpis.value;
   return [
-    { key: 'onsite', label: '今日在場人數', value: `${k.onSiteWorkerCount} 人`, hint: `共登錄 ${store.scopedWorkers.length} 位人員`, icon: 'groups', iconColor: 'primary', valueColor: '#0F172A', to: '/workers' },
-    { key: 'contractors', label: '進場承攬商數量', value: `${k.activeContractorCount} 家`, hint: `總合約承攬商 ${store.scopedContractors.length} 家`, icon: 'apartment', iconColor: 'teal-8', valueColor: '#0F172A', to: '/contractors' },
-    { key: 'todayPtw', label: '今日高風險作業', value: `${k.todayPermitsCount} 件`, hint: '當日排定高風險許可', icon: 'engineering', iconColor: 'blue-8', valueColor: '#0F172A', to: '/permits' },
-    { key: 'pendingPtw', label: '待審核作業許可', value: `${k.pendingPermitsCount} 件`, hint: '等待工安人員審核', icon: 'pending_actions', iconColor: 'warning', valueColor: k.pendingPermitsCount > 0 ? '#D97706' : '#15803D', to: '/permits' },
-    { key: 'activePtw', label: '進行中高風險作業', value: `${k.inProgressPermitsCount} 件`, hint: '現場施工監控中', icon: 'play_circle', iconColor: 'blue-7', valueColor: '#1D4ED8', to: '/permits' },
-    { key: 'openDef', label: '未結案缺失', value: `${k.openDefectsCount} 案`, hint: `累計總缺失 ${store.scopedDefects.length} 案`, icon: 'warning_amber', iconColor: 'warning', valueColor: k.openDefectsCount > 0 ? '#C2410C' : '#15803D', to: '/defects' },
-    { key: 'overdueDef', label: '逾期未改善缺失', value: `${k.overdueDefectsCount} 案`, hint: '超過改善期限需立即督辦', icon: 'error', iconColor: 'negative', valueColor: k.overdueDefectsCount > 0 ? '#DC2626' : '#15803D', to: '/defects' },
-    { key: 'alerts', label: '今日安全告警', value: `${k.todayAlertsCount} 筆`, hint: '智慧監控模擬告警', icon: 'notifications_active', iconColor: 'deep-orange-8', valueColor: '#B45309', to: '/monitoring' },
-    { key: 'rate', label: '缺失改善完成率', value: `${k.defectCompletionRate}%`, hint: '已結案 / 總缺失比例', icon: 'verified', iconColor: 'positive', valueColor: k.defectCompletionRate >= 70 ? '#15803D' : '#0F766E', to: '/defects' },
-    { key: 'certs', label: '即將到期證照/訓練', value: `${k.expiringCertsCount} 項`, hint: '依可設定預警天數計算', icon: 'card_membership', iconColor: 'amber-9', valueColor: k.expiringCertsCount > 0 ? '#D97706' : '#15803D', to: '/workers' },
+    {
+      key: 'onsite',
+      label: '目前在場人員',
+      value: `${k.onSiteWorkerCount} 人`,
+      hint: `登錄總人數 ${store.scopedWorkers.length} 人 · 進場承攬商 ${k.activeContractorCount} 家`,
+      icon: 'groups',
+      iconColor: 'primary',
+      valueColor: '#0F172A',
+      isAlert: false,
+      route: '/workers',
+      query: { onSite: '1' },
+    },
+    {
+      key: 'todayPtw',
+      label: '今日高風險作業',
+      value: `${k.todayPermitsCount} 件`,
+      hint: `進行中 ${k.inProgressPermitsCount} 件 · 待審核 ${k.pendingPermitsCount} 件`,
+      icon: 'assignment_turned_in',
+      iconColor: k.pendingPermitsCount > 0 ? 'warning' : 'primary',
+      valueColor: k.pendingPermitsCount > 0 ? '#B45309' : '#0F172A',
+      isAlert: false,
+      route: '/permits',
+      query: { today: '1' },
+    },
+    {
+      key: 'qualIssues',
+      label: '資格異常人員',
+      value: `${k.qualificationIssueCount} 人`,
+      hint: '含工作證逾期、待補文件、測驗未通過或暫停進場',
+      icon: 'person_off',
+      iconColor: k.qualificationIssueCount > 0 ? 'warning' : 'positive',
+      valueColor: k.qualificationIssueCount > 0 ? '#D97706' : '#15803D',
+      isAlert: k.qualificationIssueCount > 0,
+      route: '/workers',
+      query: { issue: '1' },
+    },
+    {
+      key: 'majorDefects',
+      label: '重大未結案缺失',
+      value: `${k.majorOpenDefectsCount} 案`,
+      hint: `其中已逾期 ${k.overdueDefectsCount} 案 · 改善完成率 ${k.defectCompletionRate}%`,
+      icon: 'report_problem',
+      iconColor: k.majorOpenDefectsCount > 0 ? 'negative' : 'positive',
+      valueColor: k.majorOpenDefectsCount > 0 ? '#DC2626' : '#15803D',
+      isAlert: k.majorOpenDefectsCount > 0,
+      route: '/defects',
+      query: { severity: 'MAJOR', open: '1' },
+    },
   ];
 });
 
-const trendChartOption = computed<EChartsOption>(() => ({
-  tooltip: { trigger: 'axis' },
-  legend: { bottom: 0, textStyle: { fontSize: 12 } },
-  grid: { top: 18, left: 32, right: 16, bottom: 34 },
-  xAxis: { type: 'category', data: metrics.defectTrend7Days.value.dates },
-  yAxis: { type: 'value', minInterval: 1 },
-  series: [
-    {
-      name: '新發現缺失',
-      type: 'line',
-      smooth: true,
-      data: metrics.defectTrend7Days.value.foundCounts,
-      itemStyle: { color: '#DC2626' },
-    },
-    {
-      name: '已複查結案',
-      type: 'line',
-      smooth: true,
-      data: metrics.defectTrend7Days.value.closedCounts,
-      itemStyle: { color: '#15803D' },
-    },
-  ],
-}));
+const filteredActionItems = computed(() => {
+  if (actionCategoryFilter.value === 'ALL') return metrics.actionCenterItems.value;
+  return metrics.actionCenterItems.value.filter((i) => i.category === actionCategoryFilter.value);
+});
 
-const workTypeChartOption = computed<EChartsOption>(() => ({
-  tooltip: { trigger: 'axis' },
-  grid: { top: 16, left: 36, right: 16, bottom: 36 },
-  xAxis: {
-    type: 'category',
-    data: metrics.permitWorkTypeDistribution.value.map((x) => x.name.replace('作業', '')),
-    axisLabel: { fontSize: 11 },
-  },
-  yAxis: { type: 'value', minInterval: 1 },
-  series: [
-    {
-      type: 'bar',
-      barWidth: 26,
-      data: metrics.permitWorkTypeDistribution.value.map((x) => x.value),
-      itemStyle: { color: '#0F766E', borderRadius: [4, 4, 0, 0] },
-    },
-  ],
-}));
+const criticalActionCount = computed(
+  () => filteredActionItems.value.filter((i) => i.priority === 'CRITICAL').length
+);
 
-const riskChartOption = computed<EChartsOption>(() => ({
-  tooltip: { trigger: 'item', formatter: '{b}: {c} 案 ({d}%)' },
-  legend: { bottom: 0, textStyle: { fontSize: 11 } },
-  series: [
-    {
-      type: 'pie',
-      radius: ['44%', '70%'],
-      center: ['50%', '44%'],
-      label: { show: false },
-      data: metrics.defectsByRisk.value,
-    },
-  ],
-}));
+const actionColumns: QTableColumn[] = [
+  { name: 'priority', label: '等級', field: 'priority', align: 'left', style: 'width: 72px' },
+  { name: 'title', label: '異常事項與問題說明', field: 'title', align: 'left' },
+  { name: 'zoneLabel', label: '工區', field: 'zoneLabel', align: 'left' },
+  { name: 'responsibleUnit', label: '責任單位', field: 'responsibleUnit', align: 'left' },
+  { name: 'dueDate', label: '處理期限', field: 'dueDate', align: 'left' },
+  { name: 'action', label: '處理入口', field: 'id', align: 'right' },
+];
 
-const zoneDefectChartOption = computed<EChartsOption>(() => ({
-  tooltip: { trigger: 'axis' },
-  legend: { bottom: 0, textStyle: { fontSize: 11 } },
-  grid: { top: 16, left: 32, right: 14, bottom: 34 },
-  xAxis: { type: 'category', data: metrics.defectsByZone.value.map((z) => z.name) },
-  yAxis: { type: 'value', minInterval: 1 },
-  series: [
-    { name: '未結案', type: 'bar', stack: 'zone', barWidth: 24, data: metrics.defectsByZone.value.map((z) => z.open), itemStyle: { color: '#D97706' } },
-    { name: '已結案', type: 'bar', stack: 'zone', barWidth: 24, data: metrics.defectsByZone.value.map((z) => z.closed), itemStyle: { color: '#15803D' } },
-  ],
-}));
-
-const contractorDefectChartOption = computed<EChartsOption>(() => ({
-  tooltip: { trigger: 'axis' },
-  legend: { bottom: 0, textStyle: { fontSize: 11 } },
-  grid: { top: 12, left: 78, right: 16, bottom: 32 },
-  xAxis: { type: 'value', minInterval: 1 },
-  yAxis: {
-    type: 'category',
-    data: metrics.defectsByContractor.value.map((c) => c.name.slice(0, 6)),
-    axisLabel: { fontSize: 11 },
-  },
-  series: [
-    { name: '未結案', type: 'bar', barWidth: 12, data: metrics.defectsByContractor.value.map((c) => c.open), itemStyle: { color: '#0F766E' } },
-    { name: '已逾期', type: 'bar', barWidth: 12, data: metrics.defectsByContractor.value.map((c) => c.overdue), itemStyle: { color: '#DC2626' } },
-  ],
-}));
-
-const permitStatusChartOption = computed<EChartsOption>(() => ({
-  tooltip: { trigger: 'item', formatter: '{b}: {c} 件 ({d}%)' },
-  legend: { bottom: 0, textStyle: { fontSize: 11 } },
-  series: [
-    {
-      type: 'pie',
-      radius: ['38%', '68%'],
-      center: ['50%', '43%'],
-      label: { show: false },
-      data: metrics.permitsByStatus.value,
-    },
-  ],
-}));
+const contractorColumns: QTableColumn[] = [
+  { name: 'companyName', label: '承攬商名稱', field: 'companyName', align: 'left', sortable: true },
+  { name: 'onSiteCount', label: '在場 / 總人數', field: 'onSiteCount', align: 'center', sortable: true },
+  { name: 'qualIssueCount', label: '資格異常人數', field: 'qualIssueCount', align: 'center', sortable: true },
+  { name: 'openDefects', label: '待改善缺失', field: 'openDefects', align: 'center', sortable: true },
+  { name: 'overdueDefects', label: '逾期缺失', field: 'overdueDefects', align: 'center', sortable: true },
+  { name: 'status', label: '管理狀態', field: 'status', align: 'left' },
+];
 </script>
 
 <style scoped>
 .ss-kpi-card {
-  transition: border-color 0.15s ease, transform 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .ss-kpi-card:hover {
   border-color: #0f766e;
+  box-shadow: 0 3px 10px rgba(15, 118, 110, 0.08);
+}
+.ss-kpi-alert {
+  border-left: 3px solid #dc2626;
+}
+.ss-tier-box {
+  border: 1px solid #e2e8f0;
+  transition: border-color 0.15s ease;
+}
+.ss-tier-box:hover {
+  border-color: #0f766e;
+}
+.ss-tier-shortage {
+  background-color: #fef2f2;
+  border-color: #fecaca;
 }
 </style>

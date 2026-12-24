@@ -38,7 +38,7 @@ SafeSite（智慧工地安全管理平台，Smart Construction Safety Management
 ## 4. 資料儲存與分層原則
 - **嚴格分層**：`Vue Pages / Components` → `Pinia Stores` → `Services (Async Mock API)` → `Repositories (LocalStorage / IndexedDB)`。
 - **禁止在 Vue Component 內直接存取 `localStorage` 或 `indexedDB`**，必須統一透過 `src/repositories/` 與 `src/services/` 操作。
-- 結構化業務資料儲存於 `LocalStorage`（帶 schema 版本控制），重新整理後必須完整保留所有操作紀錄。
+- 結構化業務資料儲存於 `LocalStorage`（帶 schema 版本控制與無損 Migration，目前為 `schemaVersion: 2`，由 v1 升級至 v2 時自動保留既有使用者操作紀錄），重新整理後必須完整保留所有操作紀錄。
 - 照片／影像檔案統一儲存於 `IndexedDB`（`mediaRepository`），避免 Base64 圖片撐爆 LocalStorage 容量。
 - 所有 Service 方法皆以非同步 `Promise` 設計，模擬未來 RESTful API（未來可無痛抽換為 Cloudflare Workers API 或 Spring Boot API）。
 - 提供「重置 Demo 資料」功能，執行前必須經過使用者確認。
@@ -67,14 +67,20 @@ SafeSite（智慧工地安全管理平台，Smart Construction Safety Management
    - 狀態機：`REPORTED → ASSIGNED → IN_PROGRESS → PENDING_REVIEW → CLOSED`；複查不通過時退回 `IN_PROGRESS`。
    - **逾期（Overdue）必須作為獨立警示標記**，不得覆蓋原本的流程狀態。
    - 高風險缺失必須支援立即隔離／暫停受影響作業之處置紀錄欄位。
-5. **角色權限模擬（Frontend Demo RBAC）**：
-   - `ADMIN`：完整管理權限與系統設定。
-   - `EHS_OFFICER`：審核 PTW、建立巡檢與缺失、指派與複查、管理事件與告警。
-   - `CONTRACTOR`：僅檢視與管理自身承攬商資料與人員、申請 PTW、提交自身缺失改善結果；**不得執行工安審核，也不得修改其他承攬商資料**。
-   - `MANAGER`：總覽 Dashboard 與報表，原則上採**唯讀模式**。
-6. **稽核與歷史紀錄**：
+5. **三級安全管理與角色權限模擬（Frontend Demo RBAC）**：
+   - `ADMIN`：完整管理權限、規則版本與系統設定。
+   - `TIER2_SAFETY_MANAGER`（相容 `EHS_OFFICER`）：第二級安全管理中心，負責審核 PTW、核發技能認證、建立巡檢與缺失、指派與複查、調整監工比規則。
+   - `TIER1_CONTRACTOR_MANAGER`（相容 `CONTRACTOR`）：第一級主承攬商管理人員，僅檢視與管理自身承攬商人員、課程報名、第一級監工配置、申請 PTW、提交缺失改善；**不得執行工安審核，也不得修改其他承攬商資料**。
+   - `TIER3_OWNER_MANAGER`（相容 `MANAGER`）：第三級業主管理人員，總覽整體安全狀況、三級人力與重大異常，採**唯讀督導模式**。
+6. **教育訓練、作業資格矩陣與進場資格分離**：
+   - 進場工作證資格（`AccessEligibilityEngine`）與 10 大作業角色資格（`QualificationEngine`）必須獨立判定，不得以通用工作證取代高風險作業資格。
+   - 測驗未達課程可設定門檻時，系統禁止核發技能認證，並於 PTW 申請與審核時阻擋指派。
+   - 三級安全管理人員計算須依 `personId` 去重，不得重複計算同一管理人員或誤計一般持證施工人員。
+7. **Progressive Disclosure（漸進式資訊揭露）**：
+   - 首頁僅保留 4 張可點擊 Drill-down KPI、去重後的 Action Center、三級安全管理概況與承攬商安全概況；歷史趨勢與統計圓餅圖置於統計報表頁。
+8. **稽核與歷史紀錄**：
    - 重要實體皆包含唯一 ID、`createdAt`、`createdBy`、`updatedAt`、`updatedBy`、`status`。
-   - 審核、改善、複查與結案必須保留完整歷史紀錄陣列，不可僅覆蓋最新結果，並同步寫入 `AuditLog`。
+   - 所有規則皆具版本號（`ruleVersion`），PTW 審核與測驗紀錄必須保留當時的規則版本快照，避免規則更新改寫歷史案件。
 
 ---
 

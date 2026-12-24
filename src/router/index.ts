@@ -23,7 +23,13 @@ const routes: RouteRecordRaw[] = [
         path: 'workers',
         name: 'workers',
         component: () => import('@/pages/workers/WorkersPage.vue'),
-        meta: { title: '人員與證照管理' },
+        meta: { title: '人員與進場管理' },
+      },
+      {
+        path: 'training',
+        name: 'training',
+        component: () => import('@/pages/training/TrainingCertificationPage.vue'),
+        meta: { title: '教育訓練與技能認證' },
       },
       {
         path: 'permits',
@@ -32,16 +38,26 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '高風險作業許可 (PTW)' },
       },
       {
+        path: 'three-tier-safety',
+        name: 'three-tier-safety',
+        component: () => import('@/pages/three-tier/ThreeTierSafetyPage.vue'),
+        meta: { title: '三級安全管理' },
+      },
+      {
+        path: 'daily-operations',
+        name: 'daily-operations',
+        component: () => import('@/pages/daily/DailyOperationsPlannedPage.vue'),
+        meta: { title: '每日施工管理' },
+      },
+      {
         path: 'notifications',
-        name: 'notifications',
-        component: () => import('@/pages/notifications/NotificationsPlannedPage.vue'),
-        meta: { title: '危害告知與工具箱會議 (TBM)' },
+        redirect: '/daily-operations',
       },
       {
         path: 'defects',
         name: 'defects',
         component: () => import('@/pages/defects/InspectionsDefectsPage.vue'),
-        meta: { title: '安全巡檢與缺失改善' },
+        meta: { title: '缺失與違規管理' },
       },
       {
         path: 'inspections',
@@ -68,8 +84,14 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'reports',
         name: 'reports',
-        component: () => import('@/pages/reports/ReportsPlannedPage.vue'),
+        component: () => import('@/pages/reports/ReportsPage.vue'),
         meta: { title: '統計與稽核報表' },
+      },
+      {
+        path: 'pip',
+        name: 'pip',
+        component: () => import('@/pages/pip/PipPlannedPage.vue'),
+        meta: { title: 'PIP 資訊保護' },
       },
       {
         path: 'settings',
@@ -86,12 +108,11 @@ const routes: RouteRecordRaw[] = [
 ];
 
 export const router = createRouter({
-  // Required Hash Mode for GitHub Pages static deployment
   history: createWebHashHistory(),
   routes,
 });
 
 router.afterEach((to) => {
-  const title = to.meta?.title ? `${String(to.meta.title)} | SafeSite` : 'SafeSite — 智慧工地安全管理平台';
+  const title = to.meta?.title ? `${String(to.meta.title)} | SafeSite` : 'SafeSite — 半導體建廠安全管理平台';
   document.title = title;
 });

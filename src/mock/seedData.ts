@@ -26,9 +26,10 @@ import type {
   WorkZone,
 } from '@/types';
 import { DEFAULT_CHECKLIST_TEMPLATES, DEFAULT_QUALIFICATION_RULES } from '@/constants/safety';
+import { buildDay2SeedCollections } from './day2SeedFactory';
 import { offsetDateOnly, offsetDaysIso } from '@/utils/date';
 
-export const SEED_SCHEMA_VERSION = 1;
+export const SEED_SCHEMA_VERSION = 2;
 
 function buildChecklistsForTypes(
   workTypes: PermitWorkType[],
@@ -1366,16 +1367,35 @@ export function createSeedDatabase(): SafeSiteDatabase {
     },
   ];
 
+  const day2 = buildDay2SeedCollections(siteId, workers, certificates);
+
   return {
     schemaVersion: SEED_SCHEMA_VERSION,
     sites,
     zones,
     contractors,
     workers,
-    certificates,
+    certificates: day2.enrichedCerts,
     trainings,
     qualificationRules: JSON.parse(JSON.stringify(DEFAULT_QUALIFICATION_RULES)),
     checklistTemplates: JSON.parse(JSON.stringify(DEFAULT_CHECKLIST_TEMPLATES)),
+    workTypes: day2.workTypes,
+    workRoles: day2.workRoles,
+    trainingCourses: day2.trainingCourses,
+    trainingEnrollments: day2.trainingEnrollments,
+    trainingAttendances: day2.trainingAttendances,
+    trainingAssessments: day2.trainingAssessments,
+    skillCertifications: day2.skillCertifications,
+    staffingRatioRules: day2.staffingRatioRules,
+    safetyStaffAssignments: day2.safetyStaffAssignments,
+    accessRules: day2.accessRules,
+    accessCards: day2.accessCards,
+    accessCardApplications: day2.accessCardApplications,
+    dailyWorkPlans: day2.dailyWorkPlans,
+    nightWorkApplications: day2.nightWorkApplications,
+    informationProtectionRules: day2.informationProtectionRules,
+    attachmentAuthorizations: day2.attachmentAuthorizations,
+    violationRecords: day2.violationRecords,
     hazardNotifications,
     toolboxMeetings,
     coordinationMeetings,

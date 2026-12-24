@@ -110,26 +110,41 @@
 
         <template #body-cell-qualifications="props">
           <q-td :props="props">
-            <div class="row q-gutter-xs">
+            <div class="row q-gutter-xs items-center">
               <q-badge
-                v-for="badge in getWorkerQualBadges(props.row.id)"
-                :key="badge.id"
-                :color="badge.color"
+                v-for="sc in getWorkerActiveSkillCerts(props.row.id)"
+                :key="sc.id"
+                color="primary"
                 outline
-                :label="badge.label"
+                :label="`${PERMIT_WORK_TYPE_META[sc.workType].label.replace('作業', '')}:${store.getWorkRoleName(sc.workRoleId)}`"
               />
-              <span v-if="getWorkerQualBadges(props.row.id).length === 0" class="text-caption text-grey-5">無特殊資格</span>
+              <q-badge
+                v-if="hasWorkerExamFailed(props.row.id)"
+                color="negative"
+                label="測驗未通過"
+              />
+              <span
+                v-if="getWorkerActiveSkillCerts(props.row.id).length === 0 && !hasWorkerExamFailed(props.row.id)"
+                class="text-caption text-grey-6"
+              >
+                未取得高風險作業認證
+              </span>
             </div>
           </q-td>
         </template>
 
         <template #body-cell-entryStatus="props">
           <q-td :props="props">
-            <StatusBadge
-              :label="WORKER_ENTRY_STATUS_META[props.row.entryStatus as WorkerEntryStatus].label"
-              :bg-hex="WORKER_ENTRY_STATUS_META[props.row.entryStatus as WorkerEntryStatus].bgHex"
-              :text-hex="WORKER_ENTRY_STATUS_META[props.row.entryStatus as WorkerEntryStatus].textHex"
-            />
+            <div class="row items-center q-gutter-xs">
+              <StatusBadge
+                :label="WORKER_ENTRY_STATUS_META[props.row.entryStatus as WorkerEntryStatus].label"
+                :bg-hex="WORKER_ENTRY_STATUS_META[props.row.entryStatus as WorkerEntryStatus].bgHex"
+                :text-hex="WORKER_ENTRY_STATUS_META[props.row.entryStatus as WorkerEntryStatus].textHex"
+              />
+            </div>
+            <div class="text-caption text-grey-6 ss-mono" style="font-size: 11px">
+              {{ getWorkerCardLabel(props.row.id) }}
+            </div>
           </q-td>
         </template>
 
@@ -273,6 +288,47 @@
         <q-separator />
 
         <q-card-section class="q-gutter-md" style="max-height: 70vh; overflow-y: auto">
+          <!-- Clear Separation: Access Card Eligibility vs High-Risk Work Skill Certifications (Scenario E) -->
+          <div class="row q-col-gutter-sm">
+            <div class="col-12 col-sm-6">
+              <div class="q-pa-sm rounded-borders bg-grey-1" style="border: 1px solid #e2e8f0">
+                <div class="text-caption text-weight-bold text-grey-8 q-mb-xs">工作證與進場資格（獨立判定）</div>
+                <div class="row items-center q-gutter-xs q-mb-xs">
+                  <q-badge
+                    :color="selectedWorkerAccess?.status === 'ELIGIBLE' ? 'positive' : 'negative'"
+                    :label="selectedWorkerAccess?.status === 'ELIGIBLE' ? '符合進場條件' : '不符合進場條件'"
+                  />
+                  <span class="text-caption ss-mono text-grey-7">{{ selectedWorkerAccess?.cardNo || '無有效工作證' }}</span>
+                </div>
+                <div v-if="selectedWorkerAccess?.reasons.length" class="text-caption text-negative">
+                  原因：{{ selectedWorkerAccess.reasons.join('；') }}
+                </div>
+                <div v-else class="text-caption text-grey-7">
+                  可進入授權工區，但不等同具備高風險作業資格。
+                </div>
+              </div>
+            </div>
+            <div class="col-12 col-sm-6">
+              <div class="q-pa-sm rounded-borders bg-grey-1" style="border: 1px solid #e2e8f0">
+                <div class="row items-center justify-between q-mb-xs">
+                  <span class="text-caption text-weight-bold text-grey-8">高風險作業數位技能認證（獨立判定）</span>
+                  <q-btn flat dense size="xs" color="primary" label="前往訓練認證" to="/training" />
+                </div>
+                <div class="row q-gutter-xs" v-if="getWorkerActiveSkillCerts(selectedWorker.id).length">
+                  <q-badge
+                    v-for="sc in getWorkerActiveSkillCerts(selectedWorker.id)"
+                    :key="sc.id"
+                    color="primary"
+                    :label="`${PERMIT_WORK_TYPE_META[sc.workType].label}·${store.getWorkRoleName(sc.workRoleId)}`"
+                  />
+                </div>
+                <div v-else class="text-caption text-warning">
+                  尚未取得任何高風險作業數位技能認證（不得指派高風險作業）。
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Certificates -->
           <div>
             <div class="row items-center justify-between q-mb-xs">
@@ -403,12 +459,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { useQuasar, type QTableColumn } from 'quasar';
 import type { Worker, WorkerEntryStatus } from '@/types';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
-import { WORKER_ENTRY_STATUS_META } from '@/constants/safety';
+import {
+  ACCESS_CARD_TYPE_LABELS,
+  PERMIT_WORK_TYPE_META,
+  WORKER_ENTRY_STATUS_META,
+} from '@/constants/safety';
 import { evaluateRecordExpiry } from '@/utils/qualification';
 import { formatDateTime, offsetDateOnly } from '@/utils/date';
 import PageHeader from '@/components/common/PageHeader.vue';
@@ -416,6 +477,7 @@ import StatusBadge from '@/components/common/StatusBadge.vue';
 import WorkerQrModal from './WorkerQrModal.vue';
 
 const $q = useQuasar();
+const route = useRoute();
 const auth = useAuthStore();
 const store = usePlatformStore();
 
@@ -424,6 +486,18 @@ const contractorFilter = ref('ALL');
 const statusFilter = ref('ALL');
 const onlyOnSite = ref(false);
 const onlyIssueWorkers = ref(false);
+
+watch(
+  () => route.query,
+  (q) => {
+    onlyOnSite.value = q.onSite === '1';
+    onlyIssueWorkers.value = q.issue === '1';
+    if (typeof q.contractorId === 'string' && q.contractorId) {
+      contractorFilter.value = q.contractorId;
+    }
+  },
+  { immediate: true }
+);
 
 const formOpen = ref(false);
 const editingWorkerId = ref<string | null>(null);
@@ -518,7 +592,12 @@ const filteredWorkers = computed(() => {
   const kw = searchText.value.trim().toLowerCase();
   return store.scopedWorkers.filter((w) => {
     if (onlyOnSite.value && !w.isOnSite) return false;
-    if (onlyIssueWorkers.value && w.entryStatus === 'QUALIFIED') return false;
+    if (onlyIssueWorkers.value) {
+      const access = store.evaluateAccess(w.id);
+      const hasFailed = hasWorkerExamFailed(w.id);
+      const isAbnormal = w.entryStatus !== 'QUALIFIED' || (access && access.status !== 'ELIGIBLE') || hasFailed;
+      if (!isAbnormal) return false;
+    }
     if (contractorFilter.value !== 'ALL' && w.contractorId !== contractorFilter.value) return false;
     if (statusFilter.value !== 'ALL' && w.entryStatus !== statusFilter.value) return false;
     if (!kw) return true;
@@ -533,6 +612,9 @@ const filteredWorkers = computed(() => {
 const selectedWorker = computed(() =>
   selectedWorkerId.value ? store.workers.find((w) => w.id === selectedWorkerId.value) ?? null : null
 );
+const selectedWorkerAccess = computed(() =>
+  selectedWorkerId.value ? store.evaluateAccess(selectedWorkerId.value) : null
+);
 const selectedWorkerCerts = computed(() =>
   selectedWorkerId.value ? store.certificates.filter((c) => c.workerId === selectedWorkerId.value) : []
 );
@@ -540,29 +622,18 @@ const selectedWorkerTrainings = computed(() =>
   selectedWorkerId.value ? store.trainings.filter((t) => t.workerId === selectedWorkerId.value) : []
 );
 
-function getWorkerQualBadges(workerId: string) {
-  const certs = store.certificates.filter((c) => c.workerId === workerId);
-  const trns = store.trainings.filter((t) => t.workerId === workerId && t.ruleId !== 'RULE-TRN-GENERAL');
-  return [
-    ...certs.map((c) => {
-      const rule = store.qualificationRules.find((r) => r.id === c.ruleId);
-      const st = evaluateRecordExpiry(c.expiryDate, rule);
-      return {
-        id: c.id,
-        label: c.certificateName.slice(0, 6),
-        color: st === 'EXPIRED' ? 'negative' : st === 'EXPIRING_SOON' ? 'warning' : 'primary',
-      };
-    }),
-    ...trns.map((t) => {
-      const rule = store.qualificationRules.find((r) => r.id === t.ruleId);
-      const st = evaluateRecordExpiry(t.expiryDate, rule);
-      return {
-        id: t.id,
-        label: t.courseName.slice(0, 6),
-        color: st === 'EXPIRED' ? 'negative' : st === 'EXPIRING_SOON' ? 'warning' : 'teal-7',
-      };
-    }),
-  ];
+function getWorkerActiveSkillCerts(workerId: string) {
+  return store.skillCertifications.filter((sc) => sc.workerId === workerId && sc.status === 'ACTIVE');
+}
+
+function hasWorkerExamFailed(workerId: string) {
+  return store.trainingEnrollments.some((e) => e.workerId === workerId && e.status === 'EXAM_FAILED');
+}
+
+function getWorkerCardLabel(workerId: string) {
+  const card = store.accessCards.find((c) => c.workerId === workerId);
+  if (!card) return '尚未核發工作證';
+  return `${ACCESS_CARD_TYPE_LABELS[card.cardType]} · ${card.cardNo}`;
 }
 
 function certBadgeColor(expiryDate: string | null, ruleId: string) {

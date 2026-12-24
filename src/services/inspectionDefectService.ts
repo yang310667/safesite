@@ -15,6 +15,7 @@ import {
   appendAuditLog,
   assertNotReadOnly,
   generateEntityId,
+  isContractorScopedRole,
   runMockRequest,
   ServiceError,
   type ActorContext,
@@ -55,7 +56,7 @@ export interface CreateDefectInput {
 export const inspectionDefectService = {
   async listInspections(actor?: ActorContext): Promise<SafetyInspection[]> {
     return runMockRequest((db) => {
-      if (actor?.actorRole === 'CONTRACTOR' && actor.actorContractorId) {
+      if (actor && isContractorScopedRole(actor.actorRole) && actor.actorContractorId) {
         return db.inspections.filter((i) => i.contractorId === actor.actorContractorId);
       }
       return db.inspections;
@@ -67,8 +68,8 @@ export const inspectionDefectService = {
     actor: ActorContext
   ): Promise<SafetyInspection> {
     assertNotReadOnly(actor);
-    if (actor.actorRole === 'CONTRACTOR') {
-      throw new ServiceError('承攬商無權限建立工地正式安全巡檢紀錄，請由工安人員建立。', 'FORBIDDEN');
+    if (isContractorScopedRole(actor.actorRole)) {
+      throw new ServiceError('承攬商無權限建立工地正式安全巡檢紀錄，請由第二級安全管理人員建立。', 'FORBIDDEN');
     }
     if (input.items.length === 0) {
       throw new ServiceError('巡檢至少需包含一項檢查項目');
@@ -125,7 +126,7 @@ export const inspectionDefectService = {
     actor: ActorContext
   ): Promise<SafetyDefect> {
     assertNotReadOnly(actor);
-    if (actor.actorRole === 'CONTRACTOR') {
+    if (isContractorScopedRole(actor.actorRole)) {
       throw new ServiceError('承攬商無權限將巡檢異常轉成缺失案件。', 'FORBIDDEN');
     }
 
@@ -219,7 +220,7 @@ export const inspectionDefectService = {
 
   async listDefects(actor?: ActorContext): Promise<SafetyDefect[]> {
     return runMockRequest((db) => {
-      if (actor?.actorRole === 'CONTRACTOR' && actor.actorContractorId) {
+      if (actor && isContractorScopedRole(actor.actorRole) && actor.actorContractorId) {
         return db.defects.filter((d) => d.contractorId === actor.actorContractorId);
       }
       return db.defects;
@@ -228,8 +229,8 @@ export const inspectionDefectService = {
 
   async createDefect(input: CreateDefectInput, actor: ActorContext): Promise<SafetyDefect> {
     assertNotReadOnly(actor);
-    if (actor.actorRole === 'CONTRACTOR') {
-      throw new ServiceError('承攬商無法自行開立正式工安稽核缺失，請通報工安人員。', 'FORBIDDEN');
+    if (isContractorScopedRole(actor.actorRole)) {
+      throw new ServiceError('承攬商無法自行開立正式工安稽核缺失，請通報第二級安全管理人員。', 'FORBIDDEN');
     }
     if (!input.description.trim()) throw new ServiceError('請填寫缺失描述');
     if (!input.contractorId) throw new ServiceError('請選擇責任承攬商');
@@ -382,7 +383,7 @@ export const inspectionDefectService = {
       const idx = db.defects.findIndex((d) => d.id === id);
       if (idx === -1) throw new ServiceError('找不到指定的缺失案件', 'NOT_FOUND');
       const defect = db.defects[idx];
-      if (actor.actorRole === 'CONTRACTOR' && defect.contractorId !== actor.actorContractorId) {
+      if (isContractorScopedRole(actor.actorRole) && defect.contractorId !== actor.actorContractorId) {
         throw new ServiceError('承攬商僅可處理自身公司責任缺失。', 'FORBIDDEN');
       }
       const next = getNextDefectStatus(defect.status, 'START_FIX');
@@ -432,7 +433,7 @@ export const inspectionDefectService = {
       const idx = db.defects.findIndex((d) => d.id === id);
       if (idx === -1) throw new ServiceError('找不到指定的缺失案件', 'NOT_FOUND');
       const defect = db.defects[idx];
-      if (actor.actorRole === 'CONTRACTOR' && defect.contractorId !== actor.actorContractorId) {
+      if (isContractorScopedRole(actor.actorRole) && defect.contractorId !== actor.actorContractorId) {
         throw new ServiceError('承攬商僅可提交自身公司缺失改善結果。', 'FORBIDDEN');
       }
       const next = getNextDefectStatus(defect.status, 'SUBMIT_FIX');
@@ -487,7 +488,7 @@ export const inspectionDefectService = {
     assertNotReadOnly(actor);
     const action = decision === 'APPROVE' ? 'REVIEW_APPROVE' : 'REVIEW_REJECT';
     if (!canRolePerformDefectAction(actor.actorRole, action)) {
-      throw new ServiceError('僅工安管理人員或系統管理員可執行缺失複查與結案。', 'FORBIDDEN');
+      throw new ServiceError('僅第二級安全管理人員或系統管理員可執行缺失複查與結案。', 'FORBIDDEN');
     }
     if (decision === 'REJECT' && !comment.trim()) {
       throw new ServiceError('複查不通過退回時，請填寫退回原因與待補強事項。');

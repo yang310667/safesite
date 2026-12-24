@@ -1,6 +1,15 @@
-export type Role = 'ADMIN' | 'EHS_OFFICER' | 'CONTRACTOR' | 'MANAGER';
+export type Role =
+  | 'ADMIN'
+  | 'EHS_OFFICER'
+  | 'CONTRACTOR'
+  | 'MANAGER'
+  | 'TIER1_CONTRACTOR_MANAGER'
+  | 'TIER2_SAFETY_MANAGER'
+  | 'TIER3_OWNER_MANAGER';
 
 export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
+export type WorkShift = 'DAY' | 'SWING' | 'NIGHT';
 
 export interface BaseEntity {
   id: string;
@@ -21,6 +30,7 @@ export interface User {
   phone: string;
   contractorId?: string;
   department: string;
+  managementTier?: SafetyManagementTierLevel;
 }
 
 export interface ConstructionSite extends BaseEntity {
@@ -43,6 +53,7 @@ export interface WorkZone extends BaseEntity {
   floorOrArea: string;
   riskProfile: RiskLevel;
   zoneSupervisor: string;
+  pipControlLevel?: 'GENERAL' | 'CONTROLLED' | 'RESTRICTED';
   status: 'ACTIVE' | 'RESTRICTED' | 'CLOSED';
 }
 
@@ -83,6 +94,7 @@ export interface Worker extends BaseEntity {
   contractorId: string;
   trade: string;
   zoneId: string;
+  shift?: WorkShift;
   phone: string;
   bloodType?: string;
   emergencyContact: string;
@@ -94,7 +106,42 @@ export interface Worker extends BaseEntity {
   status: WorkerEntryStatus;
 }
 
-export type QualificationCategory = 'CERTIFICATE' | 'TRAINING';
+// ============================================================
+// Day 2 Extended Work Types, Roles, Qualification & Training
+// ============================================================
+
+export type PermitWorkType =
+  | 'LIFTING'
+  | 'HOT_WORK'
+  | 'ELECTRICAL'
+  | 'CONFINED_SPACE'
+  | 'FORKLIFT'
+  | 'EXCAVATION'
+  | 'WORK_AT_HEIGHT'
+  | 'AERIAL_WORK_PLATFORM'
+  | 'CHEMICAL_HANDLING'
+  | 'GAS_CYLINDER_CHANGE';
+
+export interface WorkType {
+  id: PermitWorkType;
+  code: string;
+  name: string;
+  enName: string;
+  icon: string;
+  color: string;
+  riskLevel: RiskLevel;
+  description: string;
+}
+
+export interface WorkRole {
+  id: string;
+  workType: PermitWorkType;
+  code: string;
+  name: string;
+  description: string;
+}
+
+export type QualificationCategory = 'CERTIFICATE' | 'TRAINING' | 'SKILL_CERTIFICATION';
 
 export interface QualificationRule {
   id: string;
@@ -105,8 +152,41 @@ export interface QualificationRule {
   defaultValidDays: number | null;
   expiringAlertDays: number;
   requiredForPermitTypes: PermitWorkType[];
+  // Day 2 role-level rule granularity + versioning
+  workType?: PermitWorkType;
+  workRoleId?: string;
+  requiredCertificateCodes?: string[];
+  requiredCourseIds?: string[];
+  requiresSkillCertification?: boolean;
+  otherConditions?: string[];
+  effectiveFrom?: string;
+  effectiveTo?: string | null;
+  ruleVersion?: string;
   description: string;
   isDemoConfigurable: boolean;
+}
+
+export type QualificationStatusCode =
+  | 'ELIGIBLE'
+  | 'MISSING_CERTIFICATE'
+  | 'TRAINING_INCOMPLETE'
+  | 'EXAM_FAILED'
+  | 'MISSING_CERTIFICATION'
+  | 'EXPIRED'
+  | 'PENDING_MANUAL_REVIEW'
+  | 'NOT_ACQUIRED';
+
+export interface QualificationEvaluation {
+  workerId: string;
+  workType: PermitWorkType;
+  workRoleId: string;
+  eligible: boolean;
+  status: QualificationStatusCode;
+  missingRequirements: string[];
+  warnings: string[];
+  matchedRules: string[];
+  evaluatedAt: string;
+  ruleVersion: string;
 }
 
 export type CertificateStatus = 'VALID' | 'EXPIRING_SOON' | 'EXPIRED' | 'PENDING_VERIFY';
@@ -114,6 +194,7 @@ export type CertificateStatus = 'VALID' | 'EXPIRING_SOON' | 'EXPIRED' | 'PENDING
 export interface WorkerCertificate extends BaseEntity {
   workerId: string;
   ruleId: string;
+  certificateCode?: string;
   certificateName: string;
   certificateNo: string;
   issuer: string;
@@ -127,6 +208,7 @@ export type TrainingStatus = 'COMPLETED' | 'PENDING' | 'EXPIRED';
 export interface TrainingRecord extends BaseEntity {
   workerId: string;
   ruleId: string;
+  courseId?: string;
   courseName: string;
   trainer: string;
   completedDate: string | null;
@@ -134,6 +216,314 @@ export interface TrainingRecord extends BaseEntity {
   hours: number;
   status: TrainingStatus;
 }
+
+export type TrainingCourseStatus = 'OPEN' | 'IN_SESSION' | 'COMPLETED' | 'ARCHIVED';
+
+export interface TrainingCourse extends BaseEntity {
+  siteId: string;
+  courseCode: string;
+  courseName: string;
+  workType: PermitWorkType;
+  workRoleIds: string[];
+  prerequisites: string[];
+  classroomRequired: boolean;
+  classroomHours: number;
+  practicalRequired: boolean;
+  practicalHours: number;
+  passingScore: number;
+  requiresExpiry: boolean;
+  defaultValidDays: number | null;
+  courseDate: string;
+  instructor: string;
+  ruleVersion: string;
+  status: TrainingCourseStatus;
+}
+
+export type TrainingEnrollmentStatus =
+  | 'PENDING_ELIGIBILITY'
+  | 'PENDING_CLASS'
+  | 'IN_TRAINING'
+  | 'PENDING_EXAM'
+  | 'EXAM_FAILED'
+  | 'PASSED'
+  | 'CERTIFIED'
+  | 'SUSPENDED'
+  | 'EXPIRED';
+
+export interface TrainingEnrollment extends BaseEntity {
+  courseId: string;
+  workerId: string;
+  workRoleId: string;
+  enrolledAt: string;
+  eligibilityReviewedBy: string | null;
+  eligibilityReviewedAt: string | null;
+  eligibilityRemark: string;
+  ruleVersion: string;
+  status: TrainingEnrollmentStatus;
+}
+
+export interface TrainingAttendance extends BaseEntity {
+  enrollmentId: string;
+  courseId: string;
+  workerId: string;
+  sessionType: 'CLASSROOM' | 'PRACTICAL';
+  attendedDate: string;
+  hoursCompleted: number;
+  instructorSignOff: string;
+  status: 'ATTENDED' | 'ABSENT';
+}
+
+export interface TrainingAssessment extends BaseEntity {
+  enrollmentId: string;
+  courseId: string;
+  workerId: string;
+  examDate: string;
+  writtenScore: number;
+  practicalScore: number | null;
+  passingScoreSnapshot: number;
+  passed: boolean;
+  evaluatorName: string;
+  remark: string;
+  ruleVersion: string;
+  status: 'CONFIRMED' | 'PENDING_CONFIRM';
+}
+
+export type SkillCertificationStatus = 'ACTIVE' | 'SUSPENDED' | 'EXPIRED' | 'PENDING_APPROVAL';
+
+export interface SkillCertification extends BaseEntity {
+  certNo: string;
+  workerId: string;
+  workType: PermitWorkType;
+  workRoleId: string;
+  courseId: string;
+  enrollmentId: string;
+  assessmentId: string;
+  examScoreSnapshot: number;
+  certifiedDate: string;
+  expiryDate: string | null;
+  approverName: string;
+  badgeCode: string;
+  ruleVersion: string;
+  status: SkillCertificationStatus;
+}
+
+// ============================================================
+// Day 2 Three-Tier Safety Management
+// ============================================================
+
+export type SafetyManagementTierLevel = 'TIER_1' | 'TIER_2' | 'TIER_3';
+
+export interface SafetyManagementTier {
+  level: SafetyManagementTierLevel;
+  title: string;
+  roleTitle: string;
+  responsibilities: string[];
+}
+
+export interface StaffingRatioRule extends BaseEntity {
+  siteId: string;
+  tier: SafetyManagementTierLevel;
+  zoneId: string; // 'ALL' or specific zone
+  shift: WorkShift | 'ALL';
+  workersPerManager: number;
+  countingScope: string;
+  effectiveDate: string;
+  ruleVersion: string;
+  isDemoSimplifiedFormula: true;
+  status: 'ACTIVE' | 'INACTIVE';
+}
+
+export interface SafetyStaffAssignment extends BaseEntity {
+  siteId: string;
+  tier: SafetyManagementTierLevel;
+  personId: string; // unique person identifier to prevent double counting
+  personName: string;
+  title: string;
+  organization: string;
+  contractorId: string | null;
+  zoneId: string;
+  shift: WorkShift;
+  dutyDate: string;
+  isOnDuty: boolean;
+  status: 'ACTIVE' | 'OFF_DUTY';
+}
+
+// ============================================================
+// Day 2 Access Card, Daily Work, Night Work & PIP (P1 Models Ready)
+// ============================================================
+
+export type AccessCardType =
+  | 'GENERAL_WORK'
+  | 'TEMPORARY_WORK'
+  | 'EMERGENCY_REPAIR'
+  | 'GUEST'
+  | 'VISITOR';
+
+export interface AccessRule extends BaseEntity {
+  cardType: AccessCardType;
+  name: string;
+  allowedZoneIds: string[];
+  maxValidDays: number;
+  applicationLimitPerMonth: number | null;
+  requiresGeneralTraining: boolean;
+  requiresDailyTbm: boolean;
+  requiredDocuments: string[];
+  escortRequired: boolean;
+  approvalSteps: string[];
+  effectiveDate: string;
+  ruleVersion: string;
+  status: 'ACTIVE' | 'INACTIVE';
+}
+
+export interface AccessCard extends BaseEntity {
+  cardNo: string;
+  workerId: string;
+  cardType: AccessCardType;
+  allowedZoneIds: string[];
+  validFrom: string;
+  validTo: string;
+  documentsVerified: boolean;
+  ppeConfirmed: boolean;
+  escortName: string | null;
+  entryRestricted: boolean;
+  restrictionReason: string;
+  ruleVersion: string;
+  status: 'ACTIVE' | 'EXPIRED' | 'SUSPENDED' | 'PENDING';
+}
+
+export interface AccessCardApplication extends BaseEntity {
+  applicationNo: string;
+  workerId: string;
+  contractorId: string;
+  cardType: AccessCardType;
+  requestedZoneIds: string[];
+  validFrom: string;
+  validTo: string;
+  reviewerName: string | null;
+  reviewComment: string;
+  ruleVersion: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+}
+
+export interface AccessEvaluation {
+  workerId: string;
+  status: 'ELIGIBLE' | 'INELIGIBLE' | 'PENDING_MANUAL_REVIEW';
+  reasons: string[];
+  warnings: string[];
+  cardNo: string | null;
+  cardType: AccessCardType | null;
+  evaluatedAt: string;
+  ruleVersion: string;
+}
+
+export interface DailyWorkPlan extends BaseEntity {
+  siteId: string;
+  workDate: string;
+  zoneId: string;
+  contractorId: string;
+  shift: WorkShift;
+  plannedWorkers: number;
+  permitIds: string[];
+  tbmId: string | null;
+  status: 'PLANNED' | 'ACTIVE' | 'COMPLETED';
+}
+
+export interface ExitConfirmation {
+  workerId: string;
+  workerName: string;
+  confirmedExit: boolean;
+  confirmedAt: string | null;
+  confirmedBy: string | null;
+}
+
+export interface NightWorkApplication extends BaseEntity {
+  siteId: string;
+  applicationNo: string;
+  workDate: string;
+  zoneId: string;
+  contractorId: string;
+  startTime: string;
+  endTime: string;
+  managerInCharge: string;
+  workerIds: string[];
+  exitConfirmations: ExitConfirmation[];
+  finalConfirmedBy: string | null;
+  finalConfirmedAt: string | null;
+  ruleVersion: string;
+  status: 'PENDING_APPROVAL' | 'APPROVED' | 'IN_PROGRESS' | 'PENDING_EXIT_CONFIRM' | 'CLOSED';
+}
+
+export interface InformationProtectionRule extends BaseEntity {
+  siteId: string;
+  zoneId: string;
+  controlLevel: 'GENERAL' | 'CONTROLLED' | 'RESTRICTED';
+  cameraAllowedWithAuth: boolean;
+  personalPhoneProhibited: boolean;
+  watermarkRequired: boolean;
+  effectiveDate: string;
+  ruleVersion: string;
+  status: 'ACTIVE';
+}
+
+export interface AttachmentAuthorization extends BaseEntity {
+  mediaId: string;
+  entityType: 'SafetyDefect' | 'SafetyInspection' | 'ToolboxMeeting';
+  entityId: string;
+  sourceType: 'AUTHORIZED_DEVICE' | 'EHS_CAMERA' | 'NO_PHOTO_TEXT_ONLY';
+  sensitivityLevel: 'INTERNAL' | 'CONFIDENTIAL' | 'RESTRICTED';
+  uploadedBy: string;
+  authorizedBy: string | null;
+  accessRoles: Role[];
+  status: 'AUTHORIZED' | 'PENDING_AUTH' | 'REVOKED';
+}
+
+export interface ViolationRecord extends BaseEntity {
+  siteId: string;
+  violationNo: string;
+  category: 'SAFETY_RULE' | 'PIP_INFO_SECURITY' | 'ACCESS_CONTROL';
+  occurredAt: string;
+  zoneId: string;
+  contractorId: string;
+  workerId: string | null;
+  description: string;
+  investigator: string;
+  reviewHistory: Array<{
+    timestamp: string;
+    actorName: string;
+    action: string;
+    comment: string;
+  }>;
+  status: 'REPORTED' | 'INVESTIGATING' | 'PENDING_REVIEW' | 'CLOSED';
+}
+
+export type ActionItemCategory =
+  | 'QUALIFICATION_MISSING'
+  | 'TRAINING_INCOMPLETE'
+  | 'PTW_PENDING_APPROVAL'
+  | 'STAFFING_SHORTAGE'
+  | 'CRITICAL_DEFECT_OPEN'
+  | 'DEFECT_OVERDUE'
+  | 'ACCESS_CARD_EXPIRED'
+  | 'NIGHT_WORK_EXIT_PENDING';
+
+export interface ActionItem {
+  id: string;
+  dedupKey: string;
+  category: ActionItemCategory;
+  priority: 'CRITICAL' | 'HIGH' | 'MEDIUM';
+  title: string;
+  description: string;
+  zoneId: string;
+  zoneLabel: string;
+  responsibleUnit: string;
+  dueDate: string | null;
+  route: string;
+  query?: Record<string, string>;
+}
+
+// ============================================================
+// Existing Core Modules (Hazard, TBM, Coordination, PTW, Defect, etc.)
+// ============================================================
 
 export interface HazardNotification extends BaseEntity {
   siteId: string;
@@ -155,6 +545,7 @@ export interface ToolboxMeeting extends BaseEntity {
   siteId: string;
   code: string;
   meetingDate: string;
+  shift?: WorkShift;
   contractorId: string;
   zoneId: string;
   leaderName: string;
@@ -182,14 +573,6 @@ export interface CoordinationMeeting extends BaseEntity {
   }[];
   status: 'SCHEDULED' | 'COMPLETED';
 }
-
-export type PermitWorkType =
-  | 'HOT_WORK'
-  | 'WORK_AT_HEIGHT'
-  | 'LIFTING'
-  | 'CONFINED_SPACE'
-  | 'EXCAVATION'
-  | 'ELECTRICAL';
 
 export type PermitStatus =
   | 'DRAFT'
@@ -224,6 +607,12 @@ export interface ChecklistTemplateItem {
   mandatory: boolean;
 }
 
+export interface PermitWorkerAssignment {
+  workerId: string;
+  workType: PermitWorkType;
+  workRoleId: string;
+}
+
 export interface PermitApproval {
   id: string;
   action:
@@ -244,6 +633,7 @@ export interface PermitApproval {
   actorRole: Role;
   timestamp: string;
   comment: string;
+  ruleVersionSnapshot?: string;
 }
 
 export interface WorkPermit extends BaseEntity {
@@ -259,6 +649,8 @@ export interface WorkPermit extends BaseEntity {
   supervisorName: string;
   supervisorPhone: string;
   workerIds: string[];
+  workerAssignments?: PermitWorkerAssignment[];
+  qualificationSnapshots?: QualificationEvaluation[];
   workDescription: string;
   potentialHazards: string;
   safetyMeasures: string;
@@ -499,6 +891,25 @@ export interface SafeSiteDatabase {
   trainings: TrainingRecord[];
   qualificationRules: QualificationRule[];
   checklistTemplates: ChecklistTemplateItem[];
+  // Day 2 Collections
+  workTypes: WorkType[];
+  workRoles: WorkRole[];
+  trainingCourses: TrainingCourse[];
+  trainingEnrollments: TrainingEnrollment[];
+  trainingAttendances: TrainingAttendance[];
+  trainingAssessments: TrainingAssessment[];
+  skillCertifications: SkillCertification[];
+  staffingRatioRules: StaffingRatioRule[];
+  safetyStaffAssignments: SafetyStaffAssignment[];
+  accessRules: AccessRule[];
+  accessCards: AccessCard[];
+  accessCardApplications: AccessCardApplication[];
+  dailyWorkPlans: DailyWorkPlan[];
+  nightWorkApplications: NightWorkApplication[];
+  informationProtectionRules: InformationProtectionRule[];
+  attachmentAuthorizations: AttachmentAuthorization[];
+  violationRecords: ViolationRecord[];
+  // Existing Collections
   hazardNotifications: HazardNotification[];
   toolboxMeetings: ToolboxMeeting[];
   coordinationMeetings: CoordinationMeeting[];
