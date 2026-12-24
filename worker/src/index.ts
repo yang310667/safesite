@@ -159,6 +159,91 @@ export default {
         );
       }
 
+      // 3b. GET /api/kb/governance-preview (Public READ-ONLY view of review queue & version snapshots;
+      //     zero PII/query_logs, and ALL write mutations remain strictly gated by /api/admin/* + ADMIN_API_TOKEN)
+      if (request.method === 'GET' && pathname === '/api/kb/governance-preview') {
+        const status = (url.searchParams.get('status') || 'all').trim();
+        const pcode = (url.searchParams.get('pcode') || '').trim() || undefined;
+        const [rows, versions, diffs] = await Promise.all([
+          repo.listRequirementsForAdmin({ status, pcode }),
+          repo.listVersions(),
+          repo.listUpdateDiffs(),
+        ]);
+        return jsonResponse(
+          {
+            readOnly: true,
+            adminAuthConfigured: Boolean(env.ADMIN_API_TOKEN?.trim()),
+            requirements: rows.map((r) => ({
+              id: r.id,
+              regulationId: r.regulation_id,
+              pcode: r.pcode,
+              regulationName: r.regulation_name || r.pcode,
+              regulationVersion: r.regulation_version || '',
+              articleId: r.article_id,
+              articleNo: r.article_no,
+              paragraphRef: r.paragraph_ref,
+              topic: r.topic,
+              workType: r.work_type,
+              equipmentType: r.equipment_type,
+              requirementItem: r.requirement_item,
+              operator: r.operator,
+              numericValue: r.numeric_value,
+              numericValueMax: r.numeric_value_max,
+              unit: r.unit,
+              applicableConditions: r.applicable_conditions,
+              exceptions: r.exceptions,
+              verbatimExcerpt: r.verbatim_excerpt,
+              articleFullText: r.article_full_text || '',
+              reviewStatus: normalizeReviewStatus(r.review_status),
+              extractedBy: r.extracted_by || 'HUMAN_CURATED',
+              verifiedBy: r.verified_by,
+              verifiedAt: r.verified_at,
+              reviewNote: r.review_note || '',
+              officialUrl: r.official_url || '',
+              effectiveStatus: r.effective_status || 'EFFECTIVE',
+            })),
+            versions: versions.map((v) => ({
+              id: v.id,
+              pcode: v.pcode,
+              regulationName: v.regulation_name,
+              versionLabel: v.version_label,
+              modifiedDate: v.modified_date,
+              effectiveDate: v.effective_date,
+              effectiveStatus: v.effective_status,
+              articleCount: v.article_count,
+              hasRollbackSnapshot: (v.articles_snapshot_json || '[]').length > 10,
+              isActive: v.is_active === 1,
+              createdAt: v.created_at,
+              activatedAt: v.activated_at,
+              activatedBy: v.activated_by,
+            })),
+            diffs: diffs.map((d) => ({
+              id: d.id,
+              pcode: d.pcode,
+              regulationName: d.regulation_name,
+              fromVersion: d.from_version,
+              toVersion: d.to_version,
+              newModifiedDate: d.new_modified_date,
+              newEffectiveDate: d.new_effective_date,
+              newEffectiveStatus: d.new_effective_status,
+              addedCount: d.added_count,
+              modifiedCount: d.modified_count,
+              removedCount: d.removed_count,
+              diffItems: (JSON.parse(d.diff_summary_json || '{}') as { items?: unknown[] }).items ?? [],
+              affectedRequirementIds: JSON.parse(d.affected_requirement_ids_json || '[]'),
+              status: d.status,
+              checkedAt: d.checked_at,
+              checkedBy: d.checked_by,
+              reviewedBy: d.reviewed_by,
+              reviewedAt: d.reviewed_at,
+              reviewNote: d.review_note,
+            })),
+          },
+          200,
+          corsHeaders
+        );
+      }
+
       // 4. GET /api/kb/chapters?pcode=N0060014
       if (request.method === 'GET' && pathname === '/api/kb/chapters') {
         const pcode = (url.searchParams.get('pcode') || '').trim();

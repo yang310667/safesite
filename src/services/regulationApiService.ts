@@ -397,6 +397,24 @@ export const regulationApiService = {
     return fetchJsonWithTimeout<KbOverviewResponse>(`${base}/api/kb/overview`);
   },
 
+  async getGovernancePreview(params?: {
+    status?: string;
+    pcode?: string;
+  }): Promise<{
+    readOnly: boolean;
+    adminAuthConfigured: boolean;
+    requirements: AdminRequirementItem[];
+    versions: AdminVersionsResponse['versions'];
+    diffs: AdminVersionsResponse['diffs'];
+  }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址 (VITE_REGULATION_API_URL)。');
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.pcode) qs.set('pcode', params.pcode);
+    return fetchJsonWithTimeout(`${base}/api/kb/governance-preview?${qs.toString()}`);
+  },
+
   async getKbChapters(pcode: string): Promise<{ pcode: string; chapters: KbChapterItem[] }> {
     const base = getRegulationApiBaseUrl();
     if (!base) throw new Error('尚未設定法規查詢後端網址 (VITE_REGULATION_API_URL)。');
