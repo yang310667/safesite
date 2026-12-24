@@ -1,0 +1,23 @@
+{
+  "name": "safesite-regulation-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SafeSite Cloudflare Worker + D1 API for Taiwan Occupational Safety Regulation Quick Search & Verified RAG",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local --port 8787",
+    "deploy": "wrangler deploy",
+    "deploy:staging": "wrangler deploy --env staging",
+    "deploy:prod": "wrangler deploy --env production",
+    "typecheck": "tsc --noEmit",
+    "import:moj": "node scripts/import-moj-regulations.mjs",
+    "import:moj:cache": "node scripts/import-moj-regulations.mjs --from-cache",
+    "db:migrate:local": "wrangler d1 migrations apply safesite-regulations --local",
+    "db:migrate:remote": "wrangler d1 migrations apply safesite-regulations --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250204.0",
+    "typescript": "^5.7.3",
+    "wrangler": "^3.109.0"
+  }
+}

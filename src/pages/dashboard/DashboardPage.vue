@@ -24,6 +24,50 @@
       </template>
     </PageHeader>
 
+    <!-- Day 3 Quick AI Safety Regulation Lookup Bar -->
+    <div class="ss-card q-pa-sm q-px-md q-mb-md">
+      <div class="row items-center q-col-gutter-sm">
+        <div class="col-12 col-md-auto row items-center q-gutter-xs">
+          <q-icon name="gavel" color="primary" size="19px" />
+          <span class="text-body2 text-weight-bold text-grey-9">工安法規快查</span>
+        </div>
+        <div class="col-12 col-sm">
+          <q-input
+            v-model="quickRegQuery"
+            outlined
+            dense
+            bg-color="grey-1"
+            placeholder="快查台灣官方法規（例：鷹架工作臺需要多寬？、護欄高度、職安法第26條危害告知）"
+            @keyup.enter="goRegulationSearch(quickRegQuery)"
+          />
+        </div>
+        <div class="col-auto">
+          <q-btn
+            unelevated
+            dense
+            color="primary"
+            icon="search"
+            label="快查"
+            class="q-px-md"
+            @click="goRegulationSearch(quickRegQuery)"
+          />
+        </div>
+        <div class="col-12 col-xl-auto row items-center q-gutter-xs">
+          <q-chip
+            v-for="tag in quickRegTags"
+            :key="tag.label"
+            clickable
+            dense
+            outline
+            size="sm"
+            color="primary"
+            :label="tag.label"
+            @click="goRegulationSearch(tag.query)"
+          />
+        </div>
+      </div>
+    </div>
+
     <!-- Streamlined 4 Primary Clickable KPI Cards (Drill-down enabled) -->
     <div class="row q-col-gutter-md q-mb-md">
       <div v-for="card in primaryKpis" :key="card.key" class="col-12 col-sm-6 col-lg-3">
@@ -262,6 +306,18 @@ const store = usePlatformStore();
 const metrics = useDashboardMetrics();
 
 const actionCategoryFilter = ref<'ALL' | ActionItemCategory>('ALL');
+const quickRegQuery = ref('');
+const quickRegTags = [
+  { label: '鷹架寬度', query: '鷹架工作臺需要多寬？' },
+  { label: '踏板間距', query: '施工架踏板間距有什麼規定？' },
+  { label: '護欄規格', query: '護欄有什麼規格限制？' },
+  { label: '危害告知', query: '承攬商進場前需要進行哪些危害告知？' },
+];
+
+function goRegulationSearch(q: string) {
+  const trimmed = q.trim();
+  void router.push(trimmed ? { path: '/regulations', query: { q: trimmed } } : { path: '/regulations' });
+}
 
 const actionCategoryOptions = [
   { label: '全部異常類別', value: 'ALL' },

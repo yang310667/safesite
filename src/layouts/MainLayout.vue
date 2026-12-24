@@ -403,6 +403,12 @@ const visibleGroups = computed<MenuGroup[]>(() => {
           to: '/dashboard',
           roles: ALL_ROLES,
         },
+        {
+          label: '工安法規快查',
+          icon: 'gavel',
+          to: '/regulations',
+          roles: ALL_ROLES,
+        },
       ],
     },
     {

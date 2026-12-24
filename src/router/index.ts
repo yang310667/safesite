@@ -14,6 +14,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '安全戰情中心' },
       },
       {
+        path: 'regulations',
+        name: 'regulations',
+        component: () => import('@/pages/regulations/RegulationSearchPage.vue'),
+        meta: { title: '工安法規快查' },
+      },
+      {
         path: 'contractors',
         name: 'contractors',
         component: () => import('@/pages/contractors/ContractorsPage.vue'),

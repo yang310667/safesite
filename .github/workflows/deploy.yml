@@ -36,6 +36,7 @@ jobs:
       - name: Build for GitHub Pages
         env:
           VITE_BASE_PATH: /safesite/
+          VITE_REGULATION_API_URL: ${{ vars.VITE_REGULATION_API_URL }}
         run: npm run build
 
       - name: Upload artifact

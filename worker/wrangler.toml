@@ -1,0 +1,59 @@
+name = "safesite-regulation-worker"
+main = "src/index.ts"
+compatibility_date = "2025-02-01"
+
+[vars]
+ENVIRONMENT = "development"
+ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,https://yang310667.github.io"
+LLM_PROVIDER = "gemini"
+LLM_MODEL = "gemini-2.5-flash"
+LLM_API_BASE_URL = ""
+LLM_TIMEOUT_MS = "15000"
+LLM_MAX_TOKENS = "700"
+MAX_QUERY_LENGTH = "300"
+RATE_LIMIT_MAX_REQUESTS = "30"
+RATE_LIMIT_WINDOW_SEC = "60"
+
+# Replace database_id after running:
+#   npx wrangler d1 create safesite-regulations
+[[d1_databases]]
+binding = "DB"
+database_name = "safesite-regulations"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[env.staging]
+name = "safesite-regulation-worker-staging"
+[env.staging.vars]
+ENVIRONMENT = "staging"
+ALLOWED_ORIGINS = "http://localhost:5173,https://yang310667.github.io"
+LLM_PROVIDER = "gemini"
+LLM_MODEL = "gemini-2.5-flash"
+LLM_TIMEOUT_MS = "15000"
+LLM_MAX_TOKENS = "700"
+MAX_QUERY_LENGTH = "300"
+RATE_LIMIT_MAX_REQUESTS = "25"
+RATE_LIMIT_WINDOW_SEC = "60"
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "safesite-regulations-staging"
+database_id = "REPLACE_WITH_STAGING_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[env.production]
+name = "safesite-regulation-worker-prod"
+[env.production.vars]
+ENVIRONMENT = "production"
+ALLOWED_ORIGINS = "https://yang310667.github.io"
+LLM_PROVIDER = "gemini"
+LLM_MODEL = "gemini-2.5-flash"
+LLM_TIMEOUT_MS = "15000"
+LLM_MAX_TOKENS = "700"
+MAX_QUERY_LENGTH = "300"
+RATE_LIMIT_MAX_REQUESTS = "20"
+RATE_LIMIT_WINDOW_SEC = "60"
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "safesite-regulations"
+database_id = "REPLACE_WITH_PRODUCTION_D1_DATABASE_ID"
+migrations_dir = "migrations"

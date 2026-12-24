@@ -5,13 +5,21 @@ import pluginVue from 'eslint-plugin-vue';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**'],
+    ignores: [
+      'dist/**',
+      'node_modules/**',
+      'coverage/**',
+      'worker/.wrangler/**',
+      'worker/.cache/**',
+      'worker/node_modules/**',
+      'worker/data/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   ...pluginVue.configs['flat/recommended'],
   {
-    files: ['**/*.{ts,vue}'],
+    files: ['**/*.{ts,vue,mjs}'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

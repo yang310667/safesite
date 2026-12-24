@@ -84,3 +84,9 @@ Phase 2 可直接將 `src/services/*` 的實作替換為 HTTP Client（例如 `f
   - 身分驗證：Cloudflare Access / JWT RBAC
 - **企業地端部署方案**：
   - Java Spring Boot REST API + PostgreSQL + Spring Security (JWT) + MinIO + Docker Compose。
+
+## 6. Day 3 新增：AI 工安法規快查架構（Cloudflare Workers + D1）
+法規快查子系統採獨立後端部署於 `worker/` 目錄，不更動既有管理模組之 LocalStorage / IndexedDB 運作方式：
+- **資料匯入層**：`worker/scripts/import-moj-regulations.mjs` 直接抓取台灣政府開放資料平台 18289（法律）與 18290（命令）XML 壓縮檔，擷取 `N0060001`、`N0060009`、`N0060014` 全文並解析 `<生效內容>` 區分尚未生效條文。
+- **儲存層（Cloudflare D1）**：`regulations`、`regulation_articles`、`safety_requirements`（保留 `source_type` 供未來擴充 `OWNER_STANDARD` / `CONTRACTOR_RULE` / `SITE_SOP`）、`regulation_aliases`、`query_logs`。
+- **5 步驟檢索與防幻覺管線**：輸入安全與 Prompt Injection 攔截 → 問題理解與同義詞展開 → 4 階法規檢索（精準條號 → 人工驗證規範 → 同義詞檢索 → 條文交叉參照）→ 模糊問題歧義澄清 → LLM 整理（受 12 條 System Prompt、逾時與 Token 上限保護）→ 後端確定性驗證器（禁止幻覺條號與改寫已驗證數值）。

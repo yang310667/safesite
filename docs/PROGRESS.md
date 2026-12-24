@@ -3,19 +3,17 @@
 最後更新：2026-12-24
 
 ## 整體階段進度
-- [x] **專案文件建立** (`AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/REQUIREMENTS.md`, `docs/DATA_MODEL.md`, `docs/DEVELOPMENT_PLAN.md`, `docs/SAFETY_MANAGEMENT_RULES.md`, `docs/PROGRESS.md`)
-- [x] **Phase 1A：核心管理平台**（已完成並部署至 GitHub Pages）
-- [x] **Day 2 P0：半導體建廠安全管理核心優化**（已完成並通過全套自動化驗證）
-- [ ] **Day 2 P1：進場工作證、每日施工管理、TBM 連動與 PIP 基本管控**（待 P0 驗收確認後啟動）
-- [ ] **Day 2 P2：進階夜間施工／違規流程、智慧監控／AI 評估與雲端後端**（依規劃暫緩）
+- [x] **Day 1 / Phase 1A**：核心安全管理平台（Dashboard、承攬商、人員與證照、PTW、巡檢與缺失閉環、設定、GitHub Pages 部署）
+- [x] **Day 2 P0**：半導體建廠管理優化（Progressive Disclosure 首頁與 Action Center、教育訓練與數位技能認證、10 大作業角色資格矩陣與 Qualification Engine、三級安全管理與監工比試算、Schema v1→v2 無損遷移）
+- [x] **Day 3 P0**：AI 工安法規快查與官方知識庫（Cloudflare Worker + D1 Schema 與 Migration、全國法規資料庫官方 XML 匯入程式、三部核心法規 643 條原文、20 筆同義詞與 23 項人工驗證結構化規範、5 步驟檢索＋防幻覺驗證＋Prompt Injection 防護、前端「工安法規快查」頁與 Dashboard 快搜列、38 項 Day 3 自動化測試）
+- [ ] **Day 3 遠端雲端部署與 Key 綁定（待使用者確認帳號與金鑰）**：建立遠端 Cloudflare D1、執行 `--remote` Migration、設定 `wrangler secret put LLM_API_KEY`、部署 Worker 並設定 GitHub Actions Variable `VITE_REGULATION_API_URL`
+- [ ] **Day 2 P1 / Day 3 P1**：工作證申請核發、每日施工與 TBM 連動、PIP 基本管控、查詢紀錄分析與熱門統計、法規更新排程、法規數值人工審核介面
+- [ ] **P2（暫緩）**：向量資料庫、授權企業知識庫正式匯入、真實 AI 影像與 IoT 串接、全平台後端遷移
 
-## Day 2 P0 完成清單
-- [x] 現況盤點與 Schema v1 → v2 無損 LocalStorage 遷移機制（`storageRepository.ts`）
-- [x] Sidebar 依管理流程分組重整（管理總覽／事前預防／事中監督／事後改善／系統管理 + 收合 P1/P2 次選單）
-- [x] Dashboard Progressive Disclosure 改版：4 張可點擊 Drill-down KPI、去重 Action Center、三級安全管理概況、承攬商安全概況；6 張 ECharts 圖表移至 `/reports`
-- [x] 獨立「教育訓練與技能認證」模組（課程管理、報名審查、課堂／實作出席、測驗成績判定、人工核發數位技能認證與通用示範標章、課程／人員雙視角）
-- [x] 10 大高風險作業 × 作業角色資格矩陣與獨立 `QualificationEngine`
-- [x] 高風險作業許可 (PTW) 支援 10 類作業與指派角色資格即時檢核及版本快照
-- [x] 獨立 `AccessEligibilityEngine`，明確分離人員「進場工作證資格」與「高風險作業資格」
-- [x] 三級安全管理模組、可設定監工比規則 (`StaffingRatioRule`)、防重複計數管理人員配置 (`SafetyStaffAssignment`) 與三級 Demo 角色視角
-- [x] Day 2 Scenario A ~ F ＋ Phase 1A 回歸測試全數通過（TypeScript / ESLint / Vitest / Build）
+## Day 3 P0 驗收紀錄
+- [x] 官方 XML 匯入程式（`worker/scripts/import-moj-regulations.mjs`）實測下載 `data.gov.tw` 18289 / 18290 並解析 643 條原文，精準區分尚未生效條文（`N0060014 第 11-2 條`、`N0060009` 7 條）
+- [x] 本機 Cloudflare D1 Migration（0001 / 0002 / 0003）實測全部套用成功（`regulations=3`, `regulation_articles=643`, `safety_requirements=23`, `regulation_aliases=20`）
+- [x] 本機 `wrangler dev --local` 實測所有 REST API 端點正常回應
+- [x] 前端「工安法規快查」（`/#/regulations`）與首頁快速搜尋列整合完成
+- [x] 自動化測試：`npm run test` 共 48 / 48 通過（含 Day 3 38 道測試與 Day 1/2 10 項回歸測試）
+- [x] `npm run typecheck`、`npm run lint`、`npm run build`、`worker tsc --noEmit` 全部零錯誤通過
