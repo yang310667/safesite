@@ -10,6 +10,13 @@ export type EffectiveStatus =
   | 'ABOLISHED'
   | 'PENDING_CONFIRMATION';
 
+export type ArticleStatus = 'active' | 'pending' | 'repealed' | 'historical' | 'unknown';
+
+export type VerificationTier =
+  | 'MOJ_TEXT_MATCHED'
+  | 'AI_EXTRACTED_PENDING'
+  | 'EHS_HUMAN_VERIFIED';
+
 export type NormalizedReviewStatus = 'pending' | 'approved' | 'rejected' | 'outdated';
 
 export type QueryFeedbackType =
@@ -38,6 +45,8 @@ export interface KeyRequirementCard {
   verbatimExcerpt: string;
   officialUrl: string;
   reviewStatus: string;
+  verificationTier?: VerificationTier;
+  verificationTierLabel?: string;
   sourceType: string;
 }
 
@@ -51,6 +60,9 @@ export interface RegulationCitation {
   officialUrl: string;
   modifiedDate: string | null;
   effectiveDate: string | null;
+  articleEffectiveDate?: string | null;
+  articleEffectiveNote?: string;
+  articleStatus?: ArticleStatus;
   effectiveStatus: EffectiveStatus;
   sourceType: string;
 }
@@ -153,6 +165,9 @@ export interface RawArticleSearchItem {
   officialUrl: string;
   modifiedDate: string | null;
   effectiveDate: string | null;
+  articleEffectiveDate?: string | null;
+  articleEffectiveNote?: string;
+  articleStatus?: ArticleStatus;
   effectiveStatus: EffectiveStatus;
   highlights?: RegulationHighlight[];
 }
@@ -173,15 +188,24 @@ export interface KbOverviewResponse {
     lastSyncedAt: string;
     totalArticles: number;
     effectiveArticles: number;
+    activeArticles?: number;
     futureArticles: number;
+    pendingArticles?: number;
+    repealedArticles?: number;
+    unknownArticles?: number;
     approvedRequirements: number;
     pendingRequirements: number;
     outdatedRequirements: number;
   }>;
   requirementCounts: Record<NormalizedReviewStatus, number>;
+  verificationTierCounts?: Record<VerificationTier, number>;
   totalArticles: number;
   effectiveArticles: number;
+  activeArticles?: number;
   futureArticles: number;
+  pendingArticles?: number;
+  repealedArticles?: number;
+  unknownArticles?: number;
   aliasCount: number;
   lastUpdatedAt: string | null;
   officialSources: Array<{ name: string; url: string }>;
@@ -215,6 +239,8 @@ export interface AdminRequirementItem {
   verbatimExcerpt: string;
   articleFullText: string;
   reviewStatus: NormalizedReviewStatus;
+  verificationTier?: VerificationTier;
+  verificationTierLabel?: string;
   extractedBy: string;
   verifiedBy: string | null;
   verifiedAt: string | null;

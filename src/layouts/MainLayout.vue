@@ -16,7 +16,7 @@
           <div class="text-subtitle1 text-weight-bold ellipsis" style="letter-spacing: 0.03em">
             SafeSite
           </div>
-          <div class="text-caption text-blue-grey-3 ellipsis" style="font-size: 11px; margin-top: -2px">
+          <div class="text-caption ss-brand-sub ellipsis" style="font-size: 11px; margin-top: -2px">
             半導體建廠承攬商安全管理
           </div>
         </div>
@@ -27,7 +27,7 @@
       <q-scroll-area class="ss-nav-scroll">
         <q-list padding class="q-px-sm">
           <template v-for="group in visibleGroups" :key="group.title">
-            <q-item-label header class="ss-group-header text-blue-grey-4">
+            <q-item-label header class="ss-group-header">
               {{ group.title }}
             </q-item-label>
 
@@ -58,8 +58,8 @@
             dense
             icon="layers"
             label="進階規劃模組 (P1 / P2)"
-            header-class="ss-nav-item text-blue-grey-3 q-mt-sm"
-            expand-icon-class="text-blue-grey-4"
+            header-class="ss-nav-item q-mt-sm"
+            expand-icon-class="text-grey-3"
           >
             <q-item
               v-for="item in visiblePlannedItems"
@@ -86,9 +86,9 @@
       </q-scroll-area>
 
       <div class="ss-sidebar-footer q-pa-md">
-        <div class="text-caption text-blue-grey-3">Day 2 P0 Demo（規則引擎 v2.0）</div>
-        <div class="text-caption text-blue-grey-5" style="font-size: 11px">
-          本地持久化 (Schema v2 + IndexedDB)
+        <div class="text-caption ss-footer-title">SafeSite Day 5（官方法規 RAG）</div>
+        <div class="text-caption ss-footer-sub" style="font-size: 11px">
+          Cloudflare D1 ＋ 本地持久化 Schema v2
         </div>
       </div>
     </q-drawer>
@@ -541,33 +541,54 @@ function onRoleChange(role: Role) {
 .ss-nav-scroll {
   height: calc(100vh - 124px);
 }
+.ss-brand-sub {
+  color: #cbd5e1;
+}
 .ss-group-header {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.06em;
-  padding: 10px 10px 4px;
+  color: #94a3b8;
+  padding: 12px 10px 4px;
 }
 .ss-nav-item {
   border-radius: 6px;
-  color: #cbd5e1;
+  color: #e2e8f0;
   min-height: 38px;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.ss-nav-item :deep(.q-icon) {
+  color: #cbd5e1;
 }
 .ss-nav-item:hover {
   background-color: var(--ss-sidebar-hover);
+  color: #ffffff;
+}
+.ss-nav-item:hover :deep(.q-icon) {
   color: #ffffff;
 }
 .ss-nav-active {
   background-color: var(--ss-sidebar-active) !important;
   color: #ffffff !important;
   font-weight: 600;
+  box-shadow: inset 3px 0 0 #2dd4bf;
+}
+.ss-nav-active :deep(.q-icon) {
+  color: #5eead4 !important;
 }
 .ss-planned-pill {
   font-size: 10px;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(148, 163, 184, 0.22);
-  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.28);
+  color: #f1f5f9;
+}
+.ss-footer-title {
+  color: #e2e8f0;
+  font-weight: 500;
+}
+.ss-footer-sub {
+  color: #94a3b8;
 }
 .ss-sidebar-footer {
   border-top: 1px solid rgba(255, 255, 255, 0.1);

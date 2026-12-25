@@ -1,11 +1,14 @@
-import type {
-  ClarificationOption,
-  RegulationAliasRecord,
-  RegulationArticleRecord,
-  RegulationCitation,
-  RegulationQueryResponse,
-  SafetyRequirementRecord,
-  WorkerEnv,
+import {
+  isArticleCurrentlyActive,
+  normalizeArticleStatus,
+  type ClarificationOption,
+  type QueryIntentType,
+  type RegulationAliasRecord,
+  type RegulationArticleRecord,
+  type RegulationCitation,
+  type RegulationQueryResponse,
+  type SafetyRequirementRecord,
+  type WorkerEnv,
 } from '../types';
 import type { RegulationDataStore } from '../repositories/regulationRepository';
 import { STANDARD_DISCLAIMER } from '../constants';
@@ -15,7 +18,7 @@ import { synthesizeWithLlm } from './llmClient';
 import { buildVerifiedHighlights } from './semanticHighlighter';
 
 /**
- * Layer 1: Structured Query Intent Understanding
+ * Layer 1: Structured Query Intent Understanding (Day 5 Phase 2 — 6 Intent Types)
  */
 export interface QueryIntent {
   originalQuery: string;
@@ -23,6 +26,8 @@ export interface QueryIntent {
   appliedAliases: Array<{ from: string; to: string }>;
   explicitPcodes: string[];
   explicitArticleNo?: string;
+  intentType: QueryIntentType;
+  subClauses: string[];
   detectedTopic: string;
   workType: string | null;
   equipmentName: string | null;
@@ -31,12 +36,10 @@ export interface QueryIntent {
   keywords: string[];
   hasNumericIntent: boolean;
   isMultiLawQuery: boolean;
+  isFallProtectionSubstitutionScenario: boolean;
   ambiguousCategory: 'SCAFFOLD_GENERIC' | 'GUARDRAIL_GENERIC' | 'LADDER_GENERIC' | 'HEIGHT_GENERIC' | null;
 }
 
-/**
- * Layer 2: Regulation Source Prioritization (never excludes other applicable laws)
- */
 interface SourcePrioritization {
   prioritizedPcodes: string[];
   preferredChapterHints: string[];
@@ -46,6 +49,9 @@ const REGULATION_NAME_HINTS: Array<{ pcode: string; patterns: string[] }> = [
   { pcode: 'N0060014', patterns: ['營造安全衛生設施標準', '營造標準', '營造安全標準', 'N0060014'] },
   { pcode: 'N0060009', patterns: ['職業安全衛生設施規則', '職安設施規則', '設施規則', 'N0060009'] },
   { pcode: 'N0060001', patterns: ['職業安全衛生法', '職安法', 'N0060001'] },
+  { pcode: 'N0060002', patterns: ['職業安全衛生法施行細則', '職安法施行細則', '施行細則', 'N0060002'] },
+  { pcode: 'N0060027', patterns: ['職業安全衛生管理辦法', '職安管理辦法', '管理辦法', 'N0060027'] },
+  { pcode: 'N0060010', patterns: ['職業安全衛生教育訓練規則', '教育訓練規則', '職安訓練規則', 'N0060010'] },
 ];
 
 const SPECIFIC_SCAFFOLD_TERMS = [
@@ -57,6 +63,7 @@ const SPECIFIC_SCAFFOLD_TERMS = [
 const SPECIFIC_GUARDRAIL_TERMS = [
   '上欄杆', '中欄杆', '腳趾板', '踢腳板', '強度', '荷重', '公斤', '前方', '堆放', '物料',
   '鋼管', '直徑', '間距', '開口距離', '金屬網', '網目', '規格', '限制', '護蓋',
+  '沒有護欄', '未設護欄', '無護欄', '安全帶', '平台',
 ];
 
 const SPECIFIC_LADDER_TERMS = [
@@ -76,21 +83,22 @@ const SPECIFIC_SAFETY_TERMS = [
   '護欄', '上欄杆', '中欄杆', '腳趾板', '踢腳板', '荷重', '開口', '護蓋', '柵條', '黃色',
   '堆放', '物料', '鋼管', '金屬網',
   '高處作業', '高處', '墜落', '安全帶', '全身背負式', '安全網', '攔截高度', '安全母索',
-  '錨錠', '屋頂', '易踏穿', '防墜', '樓板', '邊緣',
+  '錨錠', '屋頂', '易踏穿', '防墜', '樓板', '邊緣', '平台',
   '上下設備', '高差', '移動梯', '合梯', '固定梯', '踏條', '護籠', '梯腳', '夾角', '頂板',
   '梯子', '梯具', '通道', '施工通道', '跨橋', '工作用階梯', '階梯', '樓梯', '扶手', '傾斜',
-  '承攬', '承攬人', '再承攬', '原事業單位', '共同作業', '協議組織', '工作場所負責人',
-  '進場管制', '連帶責任',
+  '承攬', '承攬人', '承攬商', '再承攬', '原事業單位', '共同作業', '協議組織', '工作場所負責人',
+  '進場管制', '連帶責任', '同一區域', '不同工項',
   '危害告知', '事前告知', '風險評估', '工作環境', '危害因素', '防災措施',
-  '安全衛生工作守則', '工作守則', '勞工代表', '勞動檢查機構', '教育訓練', '安全衛生管理',
+  '安全衛生工作守則', '工作守則', '勞工代表', '勞動檢查機構', '安全衛生管理',
+  '職業安全衛生管理人員', '業務主管', '管理師', '管理員', '自動檢查', '管理計畫',
+  '安全衛生委員會', '教育訓練', '在職教育訓練', '一般安全衛生教育訓練', '回訓', '時數',
   '職業安全衛生', '職安', '營造',
 ];
 
-const MEASURE_TERMS = ['寬度', '高度', '間距', '連接', '設計', '強度', '角度', '斜度', '淨距', '直徑', '前方', '板長'];
+const MEASURE_TERMS = ['寬度', '高度', '間距', '連接', '設計', '強度', '角度', '斜度', '淨距', '直徑', '前方', '板長', '時數'];
 
 const DOMAIN_TERMS = [...SPECIFIC_SAFETY_TERMS, ...MEASURE_TERMS];
 
-// Helper to parse Chinese numerals in cross-references like "依第五十九條" -> "59"
 function chineseNumberToArabic(cn: string): string | null {
   const digits: Record<string, number> = {
     零: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
@@ -115,7 +123,7 @@ function chineseNumberToArabic(cn: string): string | null {
 }
 
 /**
- * Layer 1: Query Intent Understanding & Semantic Alias Expansion
+ * Layer 1: Query Intent Classification (6 intent types) + Semantic Alias Expansion
  */
 export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRecord[]): QueryIntent {
   let expandedQuery = rawQuery;
@@ -130,7 +138,14 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
     }
   }
 
-  // Detect ALL explicitly mentioned regulations (supports cross-regulation queries!)
+  // Recognize implicit field concepts generically (without hardcoding answers)
+  if (/(?:兩家|二家|多家|兩個以上|二個以上).*承攬|(?:同一區域|同區|同時).*不同工項/.test(rawQuery)) {
+    if (!expandedQuery.includes('共同作業')) expandedQuery += ' 共同作業 協議組織 危害告知';
+  }
+  if (/(?:三公尺|3公尺|兩公尺|2公尺|高處|平台).*(?:沒有|未設|無).*護欄/.test(rawQuery)) {
+    if (!expandedQuery.includes('高處作業')) expandedQuery += ' 高處作業 墜落 防墜 安全帶';
+  }
+
   const explicitPcodes: string[] = [];
   for (const hint of REGULATION_NAME_HINTS) {
     if (hint.patterns.some((p) => rawQuery.includes(p))) {
@@ -138,7 +153,6 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
     }
   }
 
-  // Extract explicit article number e.g. 第48條, 第 11-2 條, 第19條之1
   let explicitArticleNo: string | undefined;
   const m1 = rawQuery.replace(/\s+/g, '').match(/第(\d+)(?:-(\d+))?條(?:之(\d+))?/);
   if (m1) {
@@ -156,13 +170,61 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
       : Array.from(new Set(DOMAIN_TERMS.filter((term) => expandedQuery.includes(term))));
 
   const hasNumericIntent =
-    /(?:幾公分|幾公尺|多寬|多高|多少|幾度|幾公斤|寬度|高度|間距|縫隙|強度|距離|淨距|斜度|直徑|尺寸|規格|限制)/.test(
+    /(?:幾公分|幾公尺|多寬|多高|多少|幾度|幾公斤|幾小時|寬度|高度|間距|縫隙|強度|距離|淨距|斜度|直徑|尺寸|規格|限制|最小|最大|時數)/.test(
       rawQuery
     );
 
-  // Detect 7-category Topic
+  const isFallProtectionSubstitutionScenario =
+    /(?:沒有|未設|無).*護欄/.test(rawQuery) && /安全帶/.test(rawQuery);
+
+  // Split multi-item conjunction clauses generically
+  const subClauses = rawQuery
+    .split(/[與及和、，,]|以及/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+
+  // Classify into 6 canonical Day 5 intent types
+  let intentType: QueryIntentType = 'SINGLE_NUMERIC';
+  if (explicitArticleNo) {
+    intentType = 'RAW_ARTICLE';
+  } else if (
+    /(?:承攬|再承攬|原事業單位|共同作業|協議組織)/.test(expandedQuery) &&
+    /(?:責任|義務|危害告知|管理|同一區域|兩家|二家|不同工項)/.test(rawQuery)
+  ) {
+    intentType = 'CONTRACTOR_LIABILITY';
+  } else if (
+    isFallProtectionSubstitutionScenario ||
+    (/(?:可以嗎|合法嗎|合規嗎|可以開工|一定要|免設|不用設|需要嗎|算不算)/.test(rawQuery) &&
+      /(?:沒有|未設|但|只有|已經|已穿|已戴|堆放)/.test(rawQuery))
+  ) {
+    intentType = /(?:可以嗎|合法嗎|合規嗎|可以開工)/.test(rawQuery)
+      ? 'COMPLIANCE_DOUBT'
+      : 'FIELD_SCENARIO';
+  } else if (
+    /(?:沒有|未設|已穿|已戴|現場|平台).*(?:但|卻|已)/.test(rawQuery)
+  ) {
+    intentType = 'FIELD_SCENARIO';
+  } else if (
+    subClauses.length >= 2 &&
+    subClauses.filter((sc) =>
+      /(?:寬|高|間距|縫隙|角度|斜度|強度|荷重|直徑|淨距|護欄|踏板|危害告知|協議組織|管理責任|時數)/.test(sc)
+    ).length >= 2
+  ) {
+    intentType = 'MULTI_REQUIREMENT';
+  } else if (/(?:可以嗎|合法嗎|合規嗎|違規嗎|絕對不能)/.test(rawQuery)) {
+    intentType = 'COMPLIANCE_DOUBT';
+  } else if (hasNumericIntent) {
+    intentType = 'SINGLE_NUMERIC';
+  } else {
+    intentType = 'FIELD_SCENARIO';
+  }
+
+  // Detect Topic
   let detectedTopic = 'GENERAL';
-  if (/危害告知|事前告知/.test(expandedQuery)) detectedTopic = '危害告知';
+  if (isFallProtectionSubstitutionScenario) detectedTopic = '高處作業與墜落防護';
+  else if (/教育訓練|回訓|在職訓練|一般安全衛生教育/.test(expandedQuery)) detectedTopic = '一般職安管理';
+  else if (/安全衛生管理人員|管理辦法|自動檢查|管理計畫|安全衛生委員會/.test(expandedQuery)) detectedTopic = '一般職安管理';
+  else if (/危害告知|事前告知/.test(expandedQuery) && !/共同作業|協議組織|管理責任/.test(expandedQuery)) detectedTopic = '危害告知';
   else if (/承攬|協議組織|共同作業|原事業單位|連帶責任/.test(expandedQuery)) detectedTopic = '承攬管理';
   else if (/安全衛生工作守則|工作守則|勞工代表|安全衛生管理/.test(expandedQuery)) detectedTopic = '一般職安管理';
   else if (/施工架|施工構臺|構臺|壁連座/.test(expandedQuery)) detectedTopic = '施工架／鷹架';
@@ -173,18 +235,17 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
     detectedTopic = '高處作業與墜落防護';
   }
 
-  // Extract structured workType, equipmentName, queryItem & context
   let workType: string | null = null;
   if (/組配|拆卸|拆除/.test(expandedQuery)) workType = '施工架組配與拆除作業';
   else if (/屋頂|易踏穿/.test(expandedQuery)) workType = '屋頂作業';
-  else if (/高處|墜落/.test(expandedQuery)) workType = '高處作業';
+  else if (isFallProtectionSubstitutionScenario || /高處|墜落/.test(expandedQuery)) workType = '高處作業';
   else if (/共同作業|承攬/.test(expandedQuery)) workType = '承攬與共同作業';
   else if (/通行|通道|上下|階梯|固定梯|合梯|移動梯/.test(expandedQuery)) workType = '人員通行與上下作業';
 
   let equipmentName: string | null = null;
   const equipMatches = [
-    '施工構臺', '懸吊式施工架', '施工架', '工作臺', '護欄', '腳趾板', '護蓋',
-    '安全網', '安全母索', '安全帶', '固定梯', '移動梯', '合梯', '工作用階梯', '通道',
+    '施工構臺', '懸吊式施工架', '施工架', '工作臺', '安全帶', '護欄', '腳趾板', '護蓋',
+    '安全網', '安全母索', '固定梯', '移動梯', '合梯', '工作用階梯', '通道',
   ];
   for (const eq of equipMatches) {
     if (expandedQuery.includes(eq)) {
@@ -194,7 +255,7 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
   }
 
   let queryItem: string | null = null;
-  const itemMatches = ['寬度', '高度', '縫隙', '間距', '淨距', '夾角', '傾斜', '斜度', '強度', '荷重', '直徑', '例外', '程序', '責任'];
+  const itemMatches = ['寬度', '高度', '縫隙', '間距', '淨距', '夾角', '傾斜', '斜度', '強度', '荷重', '直徑', '時數', '例外', '程序', '責任'];
   for (const it of itemMatches) {
     if (expandedQuery.includes(it)) {
       queryItem = it;
@@ -209,10 +270,12 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
   if (/框式/.test(expandedQuery)) applicableContext.push('框式施工架');
   if (/鋼管/.test(expandedQuery)) applicableContext.push('鋼管構造');
   if (/再承攬/.test(expandedQuery)) applicableContext.push('再承攬');
-  if (/二公尺|2公尺/.test(expandedQuery)) applicableContext.push('高度二公尺以上');
+  if (/二公尺|2公尺|三公尺|3公尺/.test(expandedQuery)) applicableContext.push('高度二公尺以上');
+  if (isFallProtectionSubstitutionScenario) applicableContext.push('未設護欄但佩掛安全帶');
 
   const isMultiLawQuery =
     explicitPcodes.length >= 2 ||
+    isFallProtectionSubstitutionScenario ||
     /跨法規/.test(rawQuery) ||
     (/高處作業/.test(expandedQuery) && /防護|要求|規定/.test(expandedQuery)) ||
     (/屋頂/.test(expandedQuery) && /踏穿|防墜/.test(expandedQuery)) ||
@@ -220,7 +283,7 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
 
   // Ambiguity detection (only when underspecified & no explicit article number)
   let ambiguousCategory: QueryIntent['ambiguousCategory'] = null;
-  if (!explicitArticleNo) {
+  if (!explicitArticleNo && !isFallProtectionSubstitutionScenario) {
     const mentionsScaffold = /施工架|鷹架|腳手架/.test(rawQuery);
     const hasSpecificScaffold = SPECIFIC_SCAFFOLD_TERMS.some((t) => rawQuery.includes(t));
     const asksVagueNumber = /(?:幾公分|幾公尺|多少|多寬|多高|尺寸)/.test(rawQuery);
@@ -252,6 +315,8 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
     appliedAliases,
     explicitPcodes,
     explicitArticleNo,
+    intentType,
+    subClauses,
     detectedTopic,
     workType,
     equipmentName,
@@ -260,6 +325,7 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
     keywords,
     hasNumericIntent,
     isMultiLawQuery,
+    isFallProtectionSubstitutionScenario,
     ambiguousCategory,
   };
 }
@@ -268,47 +334,64 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
  * Layer 2: Regulation Source Prioritization (prioritizes, never excludes)
  */
 function selectPrioritizedSources(intent: QueryIntent): SourcePrioritization {
+  const allPcodes = ['N0060014', 'N0060009', 'N0060001', 'N0060002', 'N0060027', 'N0060010'];
   if (intent.explicitPcodes.length > 0) {
-    const remaining = ['N0060014', 'N0060009', 'N0060001'].filter(
-      (p) => !intent.explicitPcodes.includes(p)
-    );
     return {
-      prioritizedPcodes: [...intent.explicitPcodes, ...remaining],
+      prioritizedPcodes: [...intent.explicitPcodes, ...allPcodes.filter((p) => !intent.explicitPcodes.includes(p))],
       preferredChapterHints: [],
+    };
+  }
+
+  if (/教育訓練|回訓|在職訓練|時數/.test(intent.expandedQuery)) {
+    return {
+      prioritizedPcodes: ['N0060010', 'N0060001', 'N0060002', 'N0060027', 'N0060014', 'N0060009'],
+      preferredChapterHints: ['教育訓練', '在職'],
+    };
+  }
+  if (/管理人員|管理辦法|業務主管|管理師|自動檢查|管理計畫|安全衛生委員會/.test(intent.expandedQuery)) {
+    return {
+      prioritizedPcodes: ['N0060027', 'N0060001', 'N0060002', 'N0060014', 'N0060009', 'N0060010'],
+      preferredChapterHints: ['安全衛生組織', '管理人員', '自動檢查'],
+    };
+  }
+  if (/施行細則|共同作業.*定義|協議組織.*事項|立即發生危險之虞/.test(intent.expandedQuery)) {
+    return {
+      prioritizedPcodes: ['N0060002', 'N0060001', 'N0060027', 'N0060014', 'N0060009', 'N0060010'],
+      preferredChapterHints: ['安全衛生管理'],
     };
   }
 
   switch (intent.detectedTopic) {
     case '施工架／鷹架':
       return {
-        prioritizedPcodes: ['N0060014', 'N0060009', 'N0060001'],
+        prioritizedPcodes: ['N0060014', 'N0060009', 'N0060001', 'N0060002', 'N0060027', 'N0060010'],
         preferredChapterHints: ['施工架', '施工構臺', '工作臺'],
       };
     case '護欄與開口防護':
       return {
-        prioritizedPcodes: ['N0060014', 'N0060009', 'N0060001'],
+        prioritizedPcodes: ['N0060014', 'N0060009', 'N0060001', 'N0060002', 'N0060027', 'N0060010'],
         preferredChapterHints: ['工作場所', '防止墜落'],
       };
     case '高處作業與墜落防護':
       return {
-        prioritizedPcodes: ['N0060014', 'N0060009', 'N0060001'],
+        prioritizedPcodes: ['N0060014', 'N0060009', 'N0060001', 'N0060002', 'N0060027', 'N0060010'],
         preferredChapterHints: ['工作場所', '防護具', '防止墜落'],
       };
     case '梯具與工作臺':
       return {
-        prioritizedPcodes: ['N0060009', 'N0060014', 'N0060001'],
+        prioritizedPcodes: ['N0060009', 'N0060014', 'N0060001', 'N0060002', 'N0060027', 'N0060010'],
         preferredChapterHints: ['通路', '工作場所', '防止墜落'],
       };
     case '承攬管理':
     case '危害告知':
     case '一般職安管理':
       return {
-        prioritizedPcodes: ['N0060001', 'N0060014', 'N0060009'],
+        prioritizedPcodes: ['N0060001', 'N0060002', 'N0060027', 'N0060010', 'N0060014', 'N0060009'],
         preferredChapterHints: ['安全衛生管理', '總則'],
       };
     default:
       return {
-        prioritizedPcodes: ['N0060014', 'N0060009', 'N0060001'],
+        prioritizedPcodes: allPcodes,
         preferredChapterHints: [],
       };
   }
@@ -360,7 +443,7 @@ function buildClarificationOptions(
   };
 }
 
-function scoreRequirement(req: SafetyRequirementRecord, u: QueryIntent): number {
+function scoreRequirementForQueryText(req: SafetyRequirementRecord, queryText: string, u: QueryIntent): number {
   let score = 0;
   const hay = `${req.requirement_item} ${req.equipment_type} ${req.work_type} ${req.keywords} ${req.applicable_conditions}`;
 
@@ -368,47 +451,61 @@ function scoreRequirement(req: SafetyRequirementRecord, u: QueryIntent): number 
     if (u.explicitPcodes.length === 0 || u.explicitPcodes.includes(req.pcode)) score += 45;
   }
 
-  // Require at least one specific safety term (not just generic 寬度/高度) to prevent wrong-equipment false positives
-  const specificMatched = u.keywords.some(
+  // Scenario filter: when analyzing "no guardrail but wearing harness", suppress pure guardrail-dimension cards!
+  if (
+    u.isFallProtectionSubstitutionScenario &&
+    req.pcode === 'N0060014' &&
+    req.article_no.replace(/[^0-9-]/g, '') === '20'
+  ) {
+    return 0;
+  }
+
+  const clauseKeywords = u.keywords.filter((kw) => queryText.includes(kw));
+  const effectiveKws = clauseKeywords.length > 0 ? clauseKeywords : u.keywords;
+
+  const specificMatched = effectiveKws.some(
     (kw) => SPECIFIC_SAFETY_TERMS.includes(kw) && hay.includes(kw)
   );
   if (!specificMatched && score === 0) {
     return 0;
   }
 
-  for (const kw of u.keywords) {
+  for (const kw of effectiveKws) {
     if (req.requirement_item.includes(kw)) score += 14;
     else if (req.equipment_type.includes(kw)) score += 10;
     else if (req.keywords.includes(kw)) score += 8;
     else if (hay.includes(kw)) score += 4;
   }
 
-  // Targeted disambiguation boosts
-  if (/踏板.*(?:間距|縫隙|間隙)/.test(u.expandedQuery) && req.id === 'REQ-SCAFFOLD-PLANK-GAP') score += 32;
-  if (/工作[臺台].*寬|多寬/.test(u.expandedQuery) && req.id === 'REQ-SCAFFOLD-WIDTH') score += 32;
-  if (/立柱頂點|低於.*立柱/.test(u.expandedQuery) && req.id === 'REQ-SCAFFOLD-POST-TOP') score += 35;
-  if (/組配|拆卸/.test(u.expandedQuery) && req.id === 'REQ-SCAFFOLD-ASSEMBLY-PLANK') score += 34;
-  if (/框式|單管/.test(u.expandedQuery) && /壁連座|間距|連接/.test(u.expandedQuery) && req.id === 'REQ-SCAFFOLD-TIE-FRAME') {
+  // Targeted scenario & specification boosts
+  if (u.isFallProtectionSubstitutionScenario && (req.id === 'REQ-HEIGHT-FALL-2M' || req.id === 'REQ-HARNESS-2M' || req.id === 'REQ-LIFELINE-STRENGTH')) {
     score += 36;
-  } else if (/壁連座|連接.*間距|繫牆/.test(u.expandedQuery) && (req.id === 'REQ-SCAFFOLD-TIE-FRAME' || req.id === 'REQ-SCAFFOLD-TIE-GENERAL-V')) {
+  }
+  if (/踏板.*(?:間距|縫隙|間隙)|最大間距/.test(queryText) && req.id === 'REQ-SCAFFOLD-PLANK-GAP') score += 34;
+  if (/工作[臺台].*(?:寬|最小)|多寬/.test(queryText) && req.id === 'REQ-SCAFFOLD-WIDTH') score += 34;
+  if (/立柱頂點|低於.*立柱/.test(queryText) && req.id === 'REQ-SCAFFOLD-POST-TOP') score += 35;
+  if (/組配|拆卸/.test(queryText) && req.id === 'REQ-SCAFFOLD-ASSEMBLY-PLANK') score += 34;
+  if (/框式|單管/.test(queryText) && /壁連座|間距|連接/.test(queryText) && req.id === 'REQ-SCAFFOLD-TIE-FRAME') {
+    score += 36;
+  } else if (/壁連座|連接.*間距|繫牆/.test(queryText) && (req.id === 'REQ-SCAFFOLD-TIE-FRAME' || req.id === 'REQ-SCAFFOLD-TIE-GENERAL-V')) {
     score += 26;
   }
-  if (/技師|簽章|設計|施工構臺/.test(u.expandedQuery) && req.id === 'REQ-SCAFFOLD-DESIGN-7M') score += 28;
-  if (/護欄.*(?:規格|限制|規定)/.test(u.expandedQuery) && req.topic === '護欄與開口防護' && req.equipment_type.includes('護欄')) score += 16;
-  if (/中欄杆|開口距離/.test(u.expandedQuery) && req.id === 'REQ-GUARDRAIL-OPENING-GAP') score += 34;
-  if (/腳趾板|踢腳板/.test(u.expandedQuery) && req.id === 'REQ-GUARDRAIL-TOEBOARD') score += 32;
-  if (/護蓋|蓋板|柵條/.test(u.expandedQuery) && req.id === 'REQ-COVER-GRATE-GAP') score += 32;
-  if (/護欄.*(?:強度|荷重|公斤)/.test(u.expandedQuery) && req.id === 'REQ-GUARDRAIL-STRENGTH') score += 32;
-  if (/護欄.*(?:堆放|堆料|前方|梯)/.test(u.expandedQuery) && req.id === 'REQ-GUARDRAIL-CLEARANCE') score += 34;
-  if (/安全網/.test(u.expandedQuery) && req.id === 'REQ-SAFETY-NET-HEIGHT') score += 32;
-  if (/安全母索|錨錠/.test(u.expandedQuery) && req.id === 'REQ-LIFELINE-STRENGTH') score += 32;
-  if (/屋頂|易踏穿/.test(u.expandedQuery) && req.id === 'REQ-ROOF-FRAGILE-PLANK') score += 28;
-  if (/合梯/.test(u.expandedQuery) && req.id === 'REQ-STEPLADDER-ANGLE') score += 32;
-  if (/移動梯/.test(u.expandedQuery) && req.id === 'REQ-MOBILE-LADDER-WIDTH') score += 32;
-  if (/高差|上下設備/.test(u.expandedQuery) && req.id === 'REQ-ACCESS-15M') score += 32;
-  if (/危害告知|事前告知/.test(u.expandedQuery) && req.id === 'REQ-HAZARD-NOTIFY-26') score += 34;
-  if (/承攬管理|共同作業|協議組織/.test(u.expandedQuery) && req.id === 'REQ-CONTRACTOR-JOINT-27') score += 32;
-  if (/高處作業.*(?:防護|要求|規定)/.test(u.expandedQuery) && (req.id === 'REQ-HEIGHT-FALL-2M' || req.id === 'REQ-HARNESS-2M')) score += 26;
+  if (/技師|簽章|設計|施工構臺/.test(queryText) && req.id === 'REQ-SCAFFOLD-DESIGN-7M') score += 28;
+  if (/護欄.*(?:規格|限制|規定)/.test(queryText) && req.topic === '護欄與開口防護' && req.equipment_type.includes('護欄')) score += 16;
+  if (/中欄杆|開口距離/.test(queryText) && req.id === 'REQ-GUARDRAIL-OPENING-GAP') score += 34;
+  if (/腳趾板|踢腳板/.test(queryText) && req.id === 'REQ-GUARDRAIL-TOEBOARD') score += 32;
+  if (/護蓋|蓋板|柵條/.test(queryText) && req.id === 'REQ-COVER-GRATE-GAP') score += 32;
+  if (/護欄.*(?:強度|荷重|公斤)/.test(queryText) && req.id === 'REQ-GUARDRAIL-STRENGTH') score += 32;
+  if (/護欄.*(?:堆放|堆料|前方|梯)/.test(queryText) && req.id === 'REQ-GUARDRAIL-CLEARANCE') score += 34;
+  if (/安全網/.test(queryText) && req.id === 'REQ-SAFETY-NET-HEIGHT') score += 32;
+  if (/安全母索|錨錠/.test(queryText) && req.id === 'REQ-LIFELINE-STRENGTH') score += 32;
+  if (/屋頂|易踏穿/.test(queryText) && req.id === 'REQ-ROOF-FRAGILE-PLANK') score += 28;
+  if (/合梯/.test(queryText) && req.id === 'REQ-STEPLADDER-ANGLE') score += 32;
+  if (/移動梯/.test(queryText) && req.id === 'REQ-MOBILE-LADDER-WIDTH') score += 32;
+  if (/高差|上下設備/.test(queryText) && req.id === 'REQ-ACCESS-15M') score += 32;
+  if (/危害告知|事前告知/.test(queryText) && req.id === 'REQ-HAZARD-NOTIFY-26') score += 36;
+  if (/承攬管理|管理責任|共同作業|協議組織|同一區域|不同工項/.test(queryText) && req.id === 'REQ-CONTRACTOR-JOINT-27') score += 36;
+  if (/高處作業.*(?:防護|要求|規定)/.test(queryText) && (req.id === 'REQ-HEIGHT-FALL-2M' || req.id === 'REQ-HARNESS-2M')) score += 26;
 
   if (u.detectedTopic !== 'GENERAL' && req.topic === u.detectedTopic) {
     score += 5;
@@ -418,26 +515,24 @@ function scoreRequirement(req: SafetyRequirementRecord, u: QueryIntent): number 
 }
 
 /**
- * Layer 3: Lightweight Relevance Ranking for Retrieved Articles
- * Considers: keyword density, alias terms, topic alignment, source priority,
- * applicable context, linked verified requirements, and effective status.
+ * Layer 3: Scenario-First Multi-Factor Relevance Ranking
+ * Prioritizes: scenario-governing obligations & exceptions > equipment specs > keyword density
+ * Strictly penalizes/excludes non-active (repealed / pending / unknown) articles.
  */
 function scoreArticleRelevance(
   art: RegulationArticleRecord,
   intent: QueryIntent,
   sources: SourcePrioritization,
-  matchedReqArticleIds: Set<string>
+  matchedReqArticleIds: Set<string>,
+  todayIso: string
 ): number {
-  let score = 0;
+  const isActive = isArticleCurrentlyActive(art, todayIso);
+  if (!isActive) return -999;
 
-  // 1. Effective status priority
-  if (art.effective_status === 'EFFECTIVE') score += 15;
-  else score -= 30;
+  let score = 20;
 
-  // 2. Linked to an approved structured requirement
-  if (matchedReqArticleIds.has(art.id)) score += 35;
+  if (matchedReqArticleIds.has(art.id)) score += 38;
 
-  // 3. Keyword & alias density (rare/longer terms get higher weight)
   const text = art.full_text;
   const chapter = art.chapter || '';
   for (const kw of intent.keywords) {
@@ -449,13 +544,11 @@ function scoreArticleRelevance(
   for (const al of intent.appliedAliases) {
     if (text.includes(al.to)) score += 8;
   }
-
-  // 4. Applicable context alignment
   for (const ctx of intent.applicableContext) {
     if (text.includes(ctx)) score += 10;
   }
 
-  // 5. Layer 2 source & chapter priority (soft bonus — never excludes other laws)
+  // Layer 2 soft source priority
   const pcodeRank = sources.prioritizedPcodes.indexOf(art.pcode);
   if (pcodeRank === 0) score += 8;
   else if (pcodeRank === 1) score += 4;
@@ -463,13 +556,27 @@ function scoreArticleRelevance(
   if (sources.preferredChapterHints.some((h) => chapter.includes(h))) {
     score += 6;
   }
-
-  // 6. Topic tag match
   if (intent.detectedTopic !== 'GENERAL' && art.topic_tags.includes(intent.detectedTopic)) {
     score += 6;
   }
 
-  // 7. Targeted domain precision anchors for high-frequency field articles
+  // Scenario-governing obligation & exception boost (Phase 2.2)
+  if (intent.isFallProtectionSubstitutionScenario) {
+    if (art.id === 'N0060014-19' || art.id === 'N0060009-224' || art.id === 'N0060009-281') {
+      score += 65;
+    }
+    if (art.id === 'N0060014-23') score += 35;
+    // Deprioritize pure guardrail-dimension specification article when user didn't ask for guardrail sizes
+    if (art.id === 'N0060014-20') score -= 45;
+  }
+
+  if (intent.intentType === 'CONTRACTOR_LIABILITY') {
+    if (art.id === 'N0060001-26' || art.id === 'N0060001-27') score += 60;
+    if (art.id === 'N0060001-25') score += 35;
+    if (art.pcode === 'N0060002' && /協議組織|共同作業|承攬/.test(text)) score += 25;
+  }
+
+  // Targeted precision anchors
   if (/固定梯/.test(intent.expandedQuery) && art.id === 'N0060009-37') score += 45;
   if (/通道.*傾斜|架設.*通道/.test(intent.expandedQuery) && art.id === 'N0060009-36') score += 45;
   if (/工作用階梯|階梯.*寬度/.test(intent.expandedQuery) && art.id === 'N0060009-29') score += 45;
@@ -486,6 +593,7 @@ function scoreArticleRelevance(
 }
 
 function toCitation(art: RegulationArticleRecord): RegulationCitation {
+  const artStatus = normalizeArticleStatus(art.article_status, art.effective_status);
   return {
     articleId: art.id,
     pcode: art.pcode,
@@ -495,7 +603,11 @@ function toCitation(art: RegulationArticleRecord): RegulationCitation {
     fullText: art.full_text,
     officialUrl: art.official_url,
     modifiedDate: art.modified_date ?? null,
-    effectiveDate: art.effective_date ?? null,
+    // Never falsely stamp another article's future effective date onto an already active article!
+    effectiveDate: art.article_effective_date ?? null,
+    articleEffectiveDate: art.article_effective_date ?? null,
+    articleEffectiveNote: art.article_effective_note ?? '',
+    articleStatus: artStatus,
     effectiveStatus: art.effective_status,
     sourceType: 'NATIONAL_LAW',
   };
@@ -508,6 +620,7 @@ export async function executeRegulationQuery(
   fetchImpl: typeof fetch = fetch
 ): Promise<RegulationQueryResponse> {
   const startedAt = Date.now();
+  const todayIso = new Date().toISOString().slice(0, 10);
   const maxLen = Number(env.MAX_QUERY_LENGTH || '300');
   const retentionDays = Math.max(7, Number(env.QUERY_LOG_RETENTION_DAYS || '90'));
   const regulations = await store.getRegulations();
@@ -546,7 +659,7 @@ export async function executeRegulationQuery(
         expiresAt,
       });
     } catch {
-      // Never break response if anonymous logging fails
+      // Non-blocking logging
     }
     return {
       ...partial,
@@ -558,7 +671,6 @@ export async function executeRegulationQuery(
     };
   };
 
-  // Input sanitization
   const sanitized = sanitizeUserQuery(rawQuery, maxLen);
   if (!sanitized.ok) {
     return finalize(
@@ -582,7 +694,6 @@ export async function executeRegulationQuery(
     );
   }
 
-  // Prompt injection defense
   const injection = detectPromptInjection(sanitized.value);
   if (injection.detected) {
     return finalize(
@@ -608,18 +719,14 @@ export async function executeRegulationQuery(
     );
   }
 
-  // =========================================================================
-  // LAYER 1: Query Intent Understanding + Synonym / Alias Resolution
-  // =========================================================================
+  // LAYER 1: Intent Classification & Alias Expansion
   const aliases = await store.getAliases();
   const intent = analyzeQueryIntent(sanitized.value, aliases);
 
-  // =========================================================================
-  // LAYER 2: Regulation Source Prioritization (soft priority, never excludes)
-  // =========================================================================
+  // LAYER 2: Source Prioritization
   const sources = selectPrioritizedSources(intent);
-
   const ragLayersMeta = {
+    intentType: intent.intentType,
     detectedTopic: intent.detectedTopic,
     workType: intent.workType,
     equipmentName: intent.equipmentName,
@@ -627,7 +734,6 @@ export async function executeRegulationQuery(
     expandedRetrieval: false,
   };
 
-  // Early ambiguity guard: ask clarifying options instead of guessing
   if (intent.ambiguousCategory) {
     const clarification = buildClarificationOptions(intent.ambiguousCategory);
     return finalize(
@@ -654,14 +760,12 @@ export async function executeRegulationQuery(
     );
   }
 
-  // =========================================================================
-  // LAYER 3: Multi-Stage Article Retrieval, Relevance Ranking & Expansion
-  // =========================================================================
+  // LAYER 3: Retrieval, Active-Status Filtering, Sub-Clause Multi-Req & Scenario Ranking
   const candidateArticleMap = new Map<string, RegulationArticleRecord>();
   const pinnedArticleIds = new Set<string>();
-  const nonEffectiveWarnings: string[] = [];
+  const nonActiveWarnings: string[] = [];
 
-  // 3a. Explicit article number match
+  // 3a. Explicit article number match (handles pending & repealed honestly!)
   if (intent.explicitArticleNo) {
     const targetPcode = intent.explicitPcodes.length === 1 ? intent.explicitPcodes[0] : undefined;
     const exactArts = await store.findArticlesByNumber(intent.explicitArticleNo, targetPcode);
@@ -669,7 +773,7 @@ export async function executeRegulationQuery(
       return finalize(
         {
           status: 'insufficient_evidence',
-          answer: `在目前已匯入之三部官方法規（職業安全衛生法、職業安全衛生設施規則、營造安全衛生設施標準）中，查無「第 ${intent.explicitArticleNo} 條」條文。為避免誤導，系統不推測或編造條文內容，請至全國法規資料庫官網確認條號。`,
+          answer: `在目前已匯入之官方法規知識庫中，查無「第 ${intent.explicitArticleNo} 條」條文。為避免誤導，系統不推測或編造條文內容，請至全國法規資料庫官網確認條號。`,
           answerMode: 'REFUSED',
           llmStatus: 'SKIPPED',
           keyRequirements: [],
@@ -691,16 +795,23 @@ export async function executeRegulationQuery(
     for (const art of exactArts) {
       candidateArticleMap.set(art.id, art);
       pinnedArticleIds.add(art.id);
-      if (art.effective_status === 'NOT_YET_EFFECTIVE') {
-        nonEffectiveWarnings.push(
-          `注意：《${art.regulation_name}》${art.article_no} 標示為「尚未生效」（預定生效日 ${art.effective_date ?? '未定'}），不得當作現行已生效規定直接套用！`
+      const artStatus = normalizeArticleStatus(art.article_status, art.effective_status);
+      if (artStatus === 'pending' || (art.article_effective_date && art.article_effective_date > todayIso)) {
+        nonActiveWarnings.push(
+          `注意：《${art.regulation_name}》${art.article_no} 標示為「尚未生效」（預定施行日 ${art.article_effective_date ?? '待確認'}），不得當作現行已生效規定直接套用！`
         );
-      } else if (art.effective_status === 'ABOLISHED') {
-        nonEffectiveWarnings.push(`注意：《${art.regulation_name}》${art.article_no} 已廢止，不得作為現行規定。`);
+      } else if (artStatus === 'repealed') {
+        nonActiveWarnings.push(
+          `注意：《${art.regulation_name}》${art.article_no} 已刪除或廢止（repealed），僅保留歷史條號紀錄，不得作為現行規定！`
+        );
+      } else if (artStatus === 'unknown') {
+        nonActiveWarnings.push(
+          `注意：《${art.regulation_name}》${art.article_no} 生效狀態為「待確認」，請至全國法規資料庫核對最新施行狀態。`
+        );
       }
     }
 
-    if (exactArts.every((a) => a.effective_status !== 'EFFECTIVE')) {
+    if (exactArts.every((a) => !isArticleCurrentlyActive(a, todayIso))) {
       const previewCitations = exactArts.map(toCitation);
       const previewHighlights = buildVerifiedHighlights({
         citations: previewCitations,
@@ -710,18 +821,18 @@ export async function executeRegulationQuery(
       return finalize(
         {
           status: 'answered',
-          answer: `${nonEffectiveWarnings.join('\n')}\n\n下方僅提供官方公告之條文原文供事前預備查閱，請勿將未生效條文誤判為現行規定。`,
+          answer: `${nonActiveWarnings.join('\n')}\n\n下方僅提供官方紀錄之條文原文供事前預備或歷史查閱，不得將未生效或已刪除條文誤判為現行有效規定。`,
           answerMode: 'RULE_BASED_VERIFIED',
           llmStatus: 'SKIPPED',
           keyRequirements: [],
-          applicableConditions: ['本條文目前尚未生效或非現行有效版本，不適用現行現場強制裁罰基準。'],
+          applicableConditions: ['本條文目前非現行有效狀態（尚未生效、已刪除或待確認），不得作為現行法規裁罰基準。'],
           exceptions: [],
-          safetyNotes: ['請核對全國法規資料庫最新施行日期公告，現行現場作業仍應依目前生效版本辦理。'],
+          safetyNotes: ['請核對全國法規資料庫最新公告，現行現場作業應以目前生效版本為準。'],
           citations: previewCitations,
           highlights: previewHighlights,
           clarificationOptions: [],
           verificationStatus: 'PARTIAL_MANUAL_CHECK',
-          verificationNotes: nonEffectiveWarnings,
+          verificationNotes: nonActiveWarnings,
           ragLayers: ragLayersMeta,
         },
         intent.detectedTopic,
@@ -730,18 +841,42 @@ export async function executeRegulationQuery(
     }
   }
 
-  // 3b. Approved structured safety requirements matching (NEVER includes pending/rejected/outdated!)
+  // 3b. Structured safety requirements matching (with sub-clause preservation for MULTI_REQUIREMENT & CONTRACTOR_LIABILITY)
   const allVerifiedReqs = await store.getVerifiedRequirements();
-  const scoredReqs = allVerifiedReqs
-    .map((req) => ({ req, score: scoreRequirement(req, intent) }))
+  const selectedReqMap = new Map<string, { req: SafetyRequirementRecord; score: number }>();
+
+  const fullScored = allVerifiedReqs
+    .map((req) => ({ req, score: scoreRequirementForQueryText(req, intent.expandedQuery, intent) }))
     .filter((item) => item.score >= 12)
     .sort((a, b) => b.score - a.score);
 
-  const topScore = scoredReqs[0]?.score ?? 0;
-  const matchedReqs = scoredReqs
-    .filter((item) => item.score >= Math.max(12, topScore * 0.52))
+  const topScore = fullScored[0]?.score ?? 0;
+  for (const item of fullScored) {
+    if (item.score >= Math.max(12, topScore * 0.5) && selectedReqMap.size < 4) {
+      selectedReqMap.set(item.req.id, item);
+    }
+  }
+
+  // For multi-item or contractor-liability queries, also pick the top match of EACH sub-clause so no sub-question is dropped!
+  if (
+    (intent.intentType === 'MULTI_REQUIREMENT' || intent.intentType === 'CONTRACTOR_LIABILITY') &&
+    intent.subClauses.length >= 2
+  ) {
+    for (const clause of intent.subClauses) {
+      const clauseBest = allVerifiedReqs
+        .map((req) => ({ req, score: scoreRequirementForQueryText(req, `${clause} ${intent.equipmentName || ''}`, intent) }))
+        .filter((item) => item.score >= 16)
+        .sort((a, b) => b.score - a.score)[0];
+      if (clauseBest && !selectedReqMap.has(clauseBest.req.id) && selectedReqMap.size < 4) {
+        selectedReqMap.set(clauseBest.req.id, clauseBest);
+      }
+    }
+  }
+
+  const matchedReqs = Array.from(selectedReqMap.values())
+    .sort((a, b) => b.score - a.score)
     .slice(0, 4)
-    .map((item) => item.req);
+    .map((x) => x.req);
 
   const keyRequirements = buildVerifiedRequirementCards(matchedReqs);
   const matchedReqArticleIds = new Set(matchedReqs.map((r) => r.article_id));
@@ -749,16 +884,39 @@ export async function executeRegulationQuery(
   for (const req of matchedReqs) {
     if (!candidateArticleMap.has(req.article_id)) {
       const art = await store.getArticleById(req.article_id);
-      if (art) {
+      if (art && isArticleCurrentlyActive(art, todayIso)) {
         candidateArticleMap.set(art.id, art);
         pinnedArticleIds.add(art.id);
       }
     }
   }
 
-  // 3c. Narrowed candidate retrieval -> prioritized source search -> automatic broad expansion if insufficient
+  // Ensure scenario-governing articles are present in candidate pool for fall-protection & contractor scenarios
+  if (intent.isFallProtectionSubstitutionScenario) {
+    for (const id of ['N0060014-19', 'N0060009-224', 'N0060009-281', 'N0060014-23']) {
+      if (!candidateArticleMap.has(id)) {
+        const art = await store.getArticleById(id);
+        if (art && isArticleCurrentlyActive(art, todayIso)) {
+          candidateArticleMap.set(art.id, art);
+          pinnedArticleIds.add(art.id);
+        }
+      }
+    }
+  }
+  if (intent.intentType === 'CONTRACTOR_LIABILITY') {
+    for (const id of ['N0060001-26', 'N0060001-27', 'N0060001-25']) {
+      if (!candidateArticleMap.has(id)) {
+        const art = await store.getArticleById(id);
+        if (art && isArticleCurrentlyActive(art, todayIso)) {
+          candidateArticleMap.set(art.id, art);
+          pinnedArticleIds.add(art.id);
+        }
+      }
+    }
+  }
+
+  // 3c. Narrowed candidate retrieval -> prioritized source -> broad expansion (STRICTLY active articles only!)
   if (intent.keywords.length > 0) {
-    // Prefer specific safety domain nouns over generic measure words (寬度/高度) so SQL LIMIT doesn't drop exact hits
     const specificSearchKws = intent.keywords.filter((kw) => SPECIFIC_SAFETY_TERMS.includes(kw));
     const searchKws = specificSearchKws.length > 0 ? specificSearchKws : intent.keywords;
 
@@ -777,39 +935,38 @@ export async function executeRegulationQuery(
 
     const firstPass = await store.searchArticles(searchKws, topicFilter, primaryPcode, 25);
     for (const art of firstPass) {
-      if (art.effective_status === 'EFFECTIVE' && !candidateArticleMap.has(art.id)) {
+      if (isArticleCurrentlyActive(art, todayIso) && !candidateArticleMap.has(art.id)) {
         candidateArticleMap.set(art.id, art);
       }
     }
 
-    // Broaden without topic filter (still honoring prioritized source first) when results are thin
     if (candidateArticleMap.size < 4 && primaryPcode) {
       const pcodePass = await store.searchArticles(searchKws, undefined, primaryPcode, 25);
       for (const art of pcodePass) {
-        if (art.effective_status === 'EFFECTIVE' && !candidateArticleMap.has(art.id)) {
+        if (isArticleCurrentlyActive(art, todayIso) && !candidateArticleMap.has(art.id)) {
           candidateArticleMap.set(art.id, art);
         }
       }
     }
 
-    // Broaden search across ALL 3 laws without topic restriction if initial results are thin or multi-law!
     if (candidateArticleMap.size < 3 || intent.isMultiLawQuery) {
       ragLayersMeta.expandedRetrieval = true;
       const expandedPass = await store.searchArticles(searchKws, undefined, undefined, 30);
       for (const art of expandedPass) {
-        if (art.effective_status === 'EFFECTIVE' && !candidateArticleMap.has(art.id)) {
+        if (isArticleCurrentlyActive(art, todayIso) && !candidateArticleMap.has(art.id)) {
           candidateArticleMap.set(art.id, art);
         }
       }
     }
   }
 
-  // 3d. Score & rank all candidates with multi-law diversity preservation
+  // 3d. Rank ONLY active articles (non-active articles excluded from legal basis!)
   const rankedCandidates = Array.from(candidateArticleMap.values())
+    .filter((art) => isArticleCurrentlyActive(art, todayIso))
     .map((art) => ({
       art,
       score:
-        scoreArticleRelevance(art, intent, sources, matchedReqArticleIds) +
+        scoreArticleRelevance(art, intent, sources, matchedReqArticleIds, todayIso) +
         (pinnedArticleIds.has(art.id) ? 50 : 0),
     }))
     .sort((a, b) => b.score - a.score);
@@ -818,13 +975,12 @@ export async function executeRegulationQuery(
   const selectedIds = new Set<string>();
   const maxSelected = intent.isMultiLawQuery ? 5 : 4;
 
-  // Pick top-ranked articles; if multi-law query, guarantee at least 1 top effective article per relevant pcode
   if (intent.isMultiLawQuery) {
     const targetPcodes =
       intent.explicitPcodes.length >= 2 ? intent.explicitPcodes : sources.prioritizedPcodes.slice(0, 2);
     for (const pc of targetPcodes) {
       const bestForLaw = rankedCandidates.find(
-        (c) => c.art.pcode === pc && c.art.effective_status === 'EFFECTIVE' && !selectedIds.has(c.art.id)
+        (c) => c.art.pcode === pc && !selectedIds.has(c.art.id)
       );
       if (bestForLaw && selectedArticles.length < maxSelected) {
         selectedArticles.push(bestForLaw.art);
@@ -841,7 +997,7 @@ export async function executeRegulationQuery(
     }
   }
 
-  // 3e. Cross-reference expansion (both Arabic "依第59條" and Chinese "依第五十九條")
+  // 3e. Cross-reference expansion (active articles only)
   for (const art of [...selectedArticles]) {
     if (selectedArticles.length >= 5) break;
     const arabicRefs = [...art.full_text.matchAll(/依第(\d+)條/g)].map((m) => m[1]);
@@ -852,7 +1008,7 @@ export async function executeRegulationQuery(
       const refId = `${art.pcode}-${refNo}`;
       if (!selectedIds.has(refId) && selectedArticles.length < 5) {
         const refArt = await store.getArticleById(refId);
-        if (refArt && refArt.effective_status === 'EFFECTIVE') {
+        if (refArt && isArticleCurrentlyActive(refArt, todayIso)) {
           selectedArticles.push(refArt);
           selectedIds.add(refArt.id);
         }
@@ -861,15 +1017,14 @@ export async function executeRegulationQuery(
   }
 
   const citations = selectedArticles.map(toCitation);
-  const effectiveCitations = citations.filter((c) => c.effectiveStatus === 'EFFECTIVE');
+  const activeCitations = citations.filter((c) => c.articleStatus === 'active');
 
-  // Out-of-scope / insufficient evidence guard
-  if (keyRequirements.length === 0 && effectiveCitations.length === 0) {
+  if (keyRequirements.length === 0 && activeCitations.length === 0) {
     return finalize(
       {
         status: 'insufficient_evidence',
         answer:
-          '目前知識庫僅收錄台灣三部核心工安法規（職業安全衛生法、職業安全衛生設施規則、營造安全衛生設施標準）。針對您的問題，系統查無足夠的官方法規依據，為確保正確性不進行推測，請直接查閱全國法規資料庫。',
+          '針對您的問題，系統在目前收錄之現行有效官方法規中查無足夠依據。為確保法規精確性不進行推測，請直接查閱全國法規資料庫官網確認。',
         answerMode: 'REFUSED',
         llmStatus: 'SKIPPED',
         keyRequirements: [],
@@ -880,7 +1035,7 @@ export async function executeRegulationQuery(
         highlights: [],
         clarificationOptions: [],
         verificationStatus: 'UNVERIFIED_BLOCKED',
-        verificationNotes: ['知識庫無相符之現行官方法規條文。'],
+        verificationNotes: ['知識庫無相符之現行有效官方法規條文。'],
         ragLayers: ragLayersMeta,
       },
       intent.detectedTopic,
@@ -888,18 +1043,19 @@ export async function executeRegulationQuery(
     );
   }
 
-  // =========================================================================
-  // LAYER 4: LLM Answer Generation + Strict Backend Verification + Highlights
-  // =========================================================================
+  // LAYER 4: LLM Synthesis + Strengthened Completeness Verification + Semantic Highlights
   const llmResult = await synthesizeWithLlm(
     env,
     sanitized.value,
     keyRequirements,
-    effectiveCitations,
+    activeCitations,
     fetchImpl
   );
 
-  const verification = verifyLlmOutput(llmResult.summaryAnswer, keyRequirements, citations);
+  const verification = verifyLlmOutput(llmResult.summaryAnswer, keyRequirements, citations, {
+    intentType: intent.intentType,
+    userQuery: sanitized.value,
+  });
 
   const applicableConditions = Array.from(
     new Set(keyRequirements.map((k) => `${k.requirementItem}：${k.applicableConditions}`))
@@ -921,7 +1077,7 @@ export async function executeRegulationQuery(
 
   const llmNotice =
     llmResult.status === 'API_KEY_NOT_CONFIGURED'
-      ? ['目前 Worker 尚未設定 LLM_API_KEY，本回覆由分層規則檢索與人工驗證法規資料庫直接產生（非模擬 AI 答案）。']
+      ? ['目前 Worker 尚未設定 LLM_API_KEY，本回覆由分層規則檢索與官方原文比對資料庫直接產生（非模擬 AI 答案）。']
       : llmResult.status === 'TIMEOUT_FALLBACK' || llmResult.status === 'ERROR_FALLBACK'
         ? [`LLM 輔助整理暫時異常（${llmResult.errorDetail || '逾時'}），已自動安全降級為系統驗證法規資料庫直接回覆。`]
         : [];
@@ -975,7 +1131,7 @@ export async function executeRegulationQuery(
       highlights,
       clarificationOptions: [],
       verificationStatus: verification.verificationStatus,
-      verificationNotes: [...verification.notes, ...nonEffectiveWarnings, ...llmNotice],
+      verificationNotes: [...verification.notes, ...nonActiveWarnings, ...llmNotice],
       tokenUsage: llmResult.tokenUsage,
       ragLayers: ragLayersMeta,
     },

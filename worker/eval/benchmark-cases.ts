@@ -67,9 +67,9 @@ export const EVAL_BENCHMARK_CASES: EvalBenchmarkCase[] = [
     query: '框式施工架與構造物連接的壁連座間距是多少？',
     expectedStatus: 'answered',
     expectedArticleIds: ['N0060014-59', 'N0060014-45'],
-    expectedNumeric: { value: 9, unit: '公尺', operator: '<=' },
+    expectedNumeric: { value: 9, unit: '公尺', operator: '<' },
     expectedConditionKeywords: ['框式施工架'],
-    expectedAnswerPoints: ['垂直方向 9 公尺以下、水平方向 8 公尺以下', '營造安全衛生設施標準第59條'],
+    expectedAnswerPoints: ['垂直方向小於 9 公尺、水平方向小於 8 公尺', '營造安全衛生設施標準第59條'],
     humanVerificationStatus: 'VERIFIED_MOJ_EXACT',
   },
   {
@@ -567,9 +567,9 @@ export const EVAL_BENCHMARK_CASES: EvalBenchmarkCase[] = [
     query: '單管施工架垂直方向壁連座連接間距上限是幾公尺？',
     expectedStatus: 'answered',
     expectedArticleIds: ['N0060014-59', 'N0060014-45'],
-    expectedNumeric: { value: 5, unit: '公尺', operator: '<=', textPattern: '單管垂直5公尺' },
+    expectedNumeric: { value: 5, unit: '公尺', operator: '<', textPattern: '單管垂直 5 公尺' },
     expectedConditionKeywords: ['壁連座', '單管'],
-    expectedAnswerPoints: ['單管施工架垂直方向 5 公尺以下、水平方向 5.5 公尺以下（營造標準第59條）'],
+    expectedAnswerPoints: ['單管施工架垂直方向小於 5 公尺、水平方向小於 5.5 公尺（營造標準第59條）'],
     humanVerificationStatus: 'VERIFIED_MOJ_EXACT',
   },
 

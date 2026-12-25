@@ -11,13 +11,16 @@
         </div>
         <div class="col-auto row items-center q-gutter-xs">
           <q-chip v-if="overview" dense outline color="primary" icon="menu_book">
-            共 {{ overview.totalArticles }} 條（現行 {{ overview.effectiveArticles }} · 未生效 {{ overview.futureArticles }}）
+            共 {{ overview.totalArticles }} 條（現行 {{ overview.activeArticles ?? overview.effectiveArticles }} · 未生效 {{ overview.pendingArticles ?? overview.futureArticles }} · 已刪除 {{ overview.repealedArticles ?? 0 }}）
           </q-chip>
-          <q-chip v-if="overview" dense outline color="positive" icon="verified">
-            已驗證規範 {{ overview.requirementCounts.approved }} 項
+          <q-chip v-if="overview" dense outline color="teal-8" icon="verified">
+            原文比對通過 {{ overview.verificationTierCounts?.MOJ_TEXT_MATCHED ?? overview.requirementCounts.approved }}
+            <span v-if="(overview.verificationTierCounts?.EHS_HUMAN_VERIFIED ?? 0) > 0">
+              · 工安人工審核 {{ overview.verificationTierCounts?.EHS_HUMAN_VERIFIED }}
+            </span>
           </q-chip>
           <q-chip v-if="overview && overview.requirementCounts.pending > 0" dense outline color="warning" icon="pending_actions">
-            待審核 {{ overview.requirementCounts.pending }} 項
+            AI 待確認 {{ overview.requirementCounts.pending }} 項
           </q-chip>
         </div>
       </div>
@@ -56,9 +59,15 @@
               </td>
               <td class="text-center ss-mono">
                 {{ reg.totalArticles }}
-                <span v-if="reg.futureArticles > 0" class="text-caption text-warning">
-                  (含 {{ reg.futureArticles }} 未生效)
-                </span>
+                <div class="text-caption text-grey-7">
+                  現行 {{ reg.activeArticles ?? reg.effectiveArticles }}
+                  <span v-if="(reg.pendingArticles ?? reg.futureArticles) > 0" class="text-warning">
+                    · 未生效 {{ reg.pendingArticles ?? reg.futureArticles }}
+                  </span>
+                  <span v-if="(reg.repealedArticles ?? 0) > 0" class="text-grey-6">
+                    · 已刪除 {{ reg.repealedArticles }}
+                  </span>
+                </div>
               </td>
               <td class="text-center ss-mono">
                 {{ reg.modifiedDate || '—' }}
@@ -215,8 +224,8 @@
                   《{{ art.regulationName }}》{{ art.articleNo }}
                 </span>
                 <q-badge
-                  :color="art.effectiveStatus === 'EFFECTIVE' ? 'positive' : 'negative'"
-                  :label="art.effectiveStatus === 'EFFECTIVE' ? '現行有效' : '尚未生效／非現行'"
+                  :color="art.articleStatus === 'active' || (!art.articleStatus && art.effectiveStatus === 'EFFECTIVE') ? 'positive' : art.articleStatus === 'repealed' || art.effectiveStatus === 'ABOLISHED' ? 'grey-7' : 'warning'"
+                  :label="art.articleStatus === 'active' || (!art.articleStatus && art.effectiveStatus === 'EFFECTIVE') ? '現行有效' : art.articleStatus === 'repealed' || art.effectiveStatus === 'ABOLISHED' ? '已刪除／廢止' : art.articleStatus === 'pending' || art.effectiveStatus === 'NOT_YET_EFFECTIVE' ? '尚未生效' : '待確認'"
                 />
                 <span class="text-caption text-grey-6">{{ art.chapter }}</span>
               </div>
@@ -235,7 +244,10 @@
             />
             <div class="row items-center justify-between q-mt-sm q-pt-sm" style="border-top: 1px solid #e2e8f0">
               <span class="text-caption text-grey-6 ss-mono">
-                {{ art.id }} · 修正日 {{ art.modifiedDate || '—' }} · 生效日 {{ art.effectiveDate || '—' }}
+                {{ art.id }} · 法規修正日 {{ art.modifiedDate || '待確認' }}
+                <span v-if="art.articleEffectiveDate"> · 本條施行日 {{ art.articleEffectiveDate }}</span>
+                <span v-else-if="art.articleStatus === 'active'"> · 現行有效</span>
+                <span v-else-if="art.articleStatus === 'repealed'"> · 已刪除（僅歷史留存）</span>
               </span>
               <q-btn
                 flat

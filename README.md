@@ -1,22 +1,22 @@
 # SafeSite — 智慧工地安全管理平台
 
-> **Day 1 ~ Day 4 整合版本**  
-> 以 **AI 工安法規快查與官方法規知識庫治理（Cloudflare Workers + D1）** 作為核心能力，結合四層分層式 RAG、智慧法規標記、人工審核與版本差異回復機制，並保留既有半導體建廠承攬商安全管理閉環（教育訓練資格矩陣、三級安全管理、PTW 與缺失改善）。
+> **Day 1 ~ Day 5 整合版本**  
+> 以 **AI 工安法規快查與官方法規知識庫治理（Cloudflare Workers + D1）** 作為核心能力，收錄 **6 部台灣官方職安法規（861 條原文）**，具備個別條文生效日與 5 態生命週期管理、三級審核誠實標示、六大意圖情境式分層 RAG、智慧法規標記、版本快照回復，以及缺失巡檢「查詢相關法規」整合。
 
 ---
 
 ## 一、技術架構
 - **前端 SPA（GitHub Pages）**：Vue 3 (`<script setup lang="ts">`) + TypeScript + Vite + Quasar Framework + Pinia + Vue Router (Hash Mode) + Apache ECharts
 - **業務資料持久化（既有模組）**：`LocalStorage`（Schema v2 無損遷移）+ `IndexedDB`（現場照片儲存）
-- **法規快查與知識庫治理後端（Day 3 + Day 4，獨立 Cloudflare Worker）**：
+- **法規快查與知識庫治理後端（獨立 Cloudflare Worker）**：
   - `worker/`：Cloudflare Workers + TypeScript + Cron Trigger (`0 2 * * 1`)
   - 資料庫：Cloudflare D1（7 張資料表：`regulations`, `regulation_articles`, `safety_requirements`, `regulation_aliases`, `query_logs`, `regulation_versions`, `regulation_update_diffs`）
-  - 法規知識庫：透過 `worker/scripts/import-moj-regulations.mjs` 與 `worker/scripts/check-moj-updates.mjs` 從政府資料開放平臺（`data.gov.tw` 18289／18290）下載全國法規資料庫官方 XML 原文，**絕不以 AI 編造法規原文**
-  - **四層分層式 RAG + 智慧法規標記**：
-    1. 第一層：問題意圖辨識（作業類型、設備名稱、7 大主題、查詢項目、適用情境、同義詞與歧義偵測）
-    2. 第二層：法規來源優先排序（依主題動態調整法規優先序，但不排除其他適用法規）
-    3. 第三層：多因子相關性檢索排序與自動擴大檢索（支援跨法規多樣性保留、中文／阿拉伯條號交叉引用）
-    4. 第四層：單次 LLM 答案生成＋後端嚴格驗證（條號、法規名稱、數值、單位、比較運算子方向、生效狀態）＋混合式智慧原文標記（無 `v-html`）
+  - 法規知識庫：透過 `worker/scripts/import-moj-regulations.mjs` 與 `worker/scripts/check-moj-updates.mjs` 從政府資料開放平臺（`data.gov.tw` 18289／18290）逐字匯入官方 XML 原文，區分**法規修正日與個別條文生效日**，並自動辨識已刪除條文（`repealed`）與部分延後施行條文（`pending`）。
+  - **情境式四層 RAG + 完整性驗證 + 智慧標記**：
+    1. 第一層：6 大問題意圖分類（單一數值、多項規範、法規原文、現場情境、承攬責任、合規性疑問）與 26 組同義詞展開
+    2. 第二層：法規來源優先排序（調整優先序但不排除其他適用法規）
+    3. 第三層：情境義務優先排序＋多項子句保留＋嚴格排除 `repealed`/`pending` 條文作為現行依據
+    4. 第四層：單次 LLM 生成＋後端完整性驗證（多項數值涵蓋、運算子方向、適用條件與例外、責任主體區分、禁止逕判合規）＋三層無 `v-html` 智慧標記
 
 ---
 
@@ -34,67 +34,46 @@ npm run dev
 cd worker
 npm install
 
-# （選用）重新下載最新全國法規資料庫官方 XML 並產生 SQL Migration
-npm run import:moj
-
-# 套用 4 份 D1 Migration 至本機 SQLite D1
-npx wrangler d1 execute safesite-regulations --local --file=migrations/0001_initial_schema.sql --yes
-npx wrangler d1 execute safesite-regulations --local --file=migrations/0002_seed_official_regulations.sql --yes
-npx wrangler d1 execute safesite-regulations --local --file=migrations/0003_seed_aliases_and_requirements.sql --yes
-npx wrangler d1 execute safesite-regulations --local --file=migrations/0004_day4_governance_and_versioning.sql --yes
+# 依序套用 0001 ~ 0009 D1 Migration 至本機 SQLite D1
+for m in migrations/000*.sql; do
+  npx wrangler d1 execute safesite-regulations --local --file="$m" --yes
+done
 
 # 啟動本機 Worker API
 npm run dev
 ```
 
-### 3. 品質檢查、自動化測試與 54 題問答準確率基準測試
+### 3. 品質檢查與自動化測試（8 份測試檔，75 項測試＋54 題準確率基準集）
 ```bash
 npm run typecheck
 npm run lint
-npm run test                                            # 含 54 題 Day 4 基準測試與全部 63 項測試
-RECORD_EVAL_SNAPSHOT=after npx vitest run tests/day4-eval-benchmark.spec.ts
+npm run test
 npm run build
 (cd worker && npm run typecheck)
 ```
 
 ---
 
-## 三、Cloudflare Workers & D1 正式部署與金鑰管理
+## 三、Cloudflare Workers & D1 部署與金鑰管理
 
-> **資安規定**：禁止將 `LLM_API_KEY` 或 `ADMIN_API_TOKEN` 寫入前端程式碼、`VITE_*` 環境變數、Git 儲存庫或任何 Log。所有管理員審核與版本切換 API 皆於後端以 `ADMIN_API_TOKEN` 進行 Fail-Closed 驗證，絕不信任前端角色切換。
+> **資安規定**：禁止將 `LLM_API_KEY` 或 `ADMIN_API_TOKEN` 寫入前端程式碼、`VITE_*` 環境變數或 Git 儲存庫。管理員審核與版本切換寫入 API 皆由後端驗證 `ADMIN_API_TOKEN`（預設公開唯讀展示，寫入採 Fail-Closed 保護）。
 
 ```bash
 cd worker
-
-# 1. 設定 LLM API Key Secret（OpenAI / Gemini）
 npx wrangler secret put LLM_API_KEY
-
-# 2. 設定管理員治理金鑰 Secret（供法規數值人工審核、版本啟用與回復使用）
-npx wrangler secret put ADMIN_API_TOKEN
-
-# 3. 套用最新 Migration 至遠端 D1
-npx wrangler d1 execute safesite-regulations --remote --file=migrations/0004_day4_governance_and_versioning.sql --yes
-
-# 4. 部署 Worker（含每週過期匿名查詢紀錄清理排程）
+npx wrangler secret put ADMIN_API_TOKEN   # 選用：未設定時治理頁為公開唯讀模式
 npm run deploy
-```
-
-### 官方 XML 版本更新檢查（絕不自動覆寫正式知識庫）
-```bash
-# 僅檢查差異並輸出 worker/data/latest-update-diff.json
-node worker/scripts/check-moj-updates.mjs
-
-# 檢查並送出待人工審核之差異紀錄（PENDING_REVIEW）至後端，仍須管理員於 UI 核准啟用
-ADMIN_API_TOKEN="<your-admin-token>" node worker/scripts/check-moj-updates.mjs --submit --api-url=https://safesite-regulation-worker.yanglo100379.workers.dev
 ```
 
 ---
 
-## 四、已匯入官方法規範圍（即時 D1 盤點）
-| 法規名稱 | 官方法規代碼 | 條文總數 | 現行有效 / 尚未生效 | 修正日期 | 預定／現行生效日 | 版本標籤 |
+## 四、已匯入官方法規範圍（6 部法規，共 861 條）
+| 法規名稱 | 代碼 | 總條數 | 現行有效 (`active`) | 尚未生效 (`pending`) | 已刪除 (`repealed`) | 最新修正日 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 職業安全衛生法 | `N0060001` | 61 | 61 / 0 | 2025-12-19 | 2026-07-01 | `MOJ-2025-12-19` |
-| 職業安全衛生設施規則 | `N0060009` | 393 | 386 / 7 | 2026-06-30 | 2027-01-01 | `MOJ-2026-06-30` |
-| 營造安全衛生設施標準 | `N0060014` | 189 | 188 / 1 | 2026-06-30 | 2027-07-01 | `MOJ-2026-06-30` |
-
-七大優先問答主題：`施工架及施工構臺`、`高處作業及墜落防護`、`護欄與開口防護`、`梯具與施工通道`、`承攬管理`、`危害告知`、`一般職安管理`。
+| 職業安全衛生法 | `N0060001` | 61 | 61 | 0 | 0 | 2025-12-19 |
+| 職業安全衛生法施行細則 | `N0060002` | 56 | 49 | 0 | 7 | 2026-06-26 |
+| 職業安全衛生設施規則 | `N0060009` | 393 | 367 | 7 | 19 | 2026-06-30 |
+| 職業安全衛生教育訓練規則 | `N0060010` | 51 | 47 | 3 | 1 | 2026-06-25 |
+| 營造安全衛生設施標準 | `N0060014` | 189 | 183 | 1 | 5 | 2026-06-30 |
+| 職業安全衛生管理辦法 | `N0060027` | 111 | 107 | 0 | 4 | 2026-06-29 |
+| **合計** | **6 部** | **861** | **814** | **11** | **36** | — |

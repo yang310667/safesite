@@ -145,8 +145,8 @@
                   <q-badge :color="statusColor(req.reviewStatus)" :label="statusLabel(req.reviewStatus)" />
                   <q-badge
                     outline
-                    :color="req.extractedBy === 'AI_EXTRACTED' ? 'warning' : 'blue-grey-7'"
-                    :label="req.extractedBy === 'AI_EXTRACTED' ? 'AI 初步抽取（未驗證）' : '人工建置'"
+                    :color="req.verificationTier === 'EHS_HUMAN_VERIFIED' ? 'positive' : req.verificationTier === 'AI_EXTRACTED_PENDING' ? 'warning' : 'teal-8'"
+                    :label="req.verificationTierLabel || (req.extractedBy === 'AI_EXTRACTED' ? 'AI 自動抽取，待確認' : '官方法規原文比對通過')"
                   />
                   <span class="text-subtitle2 text-weight-bold text-grey-9">{{ req.requirementItem }}</span>
                 </div>
@@ -457,10 +457,13 @@ const editForm = reactive({
 });
 
 const pcodeOptions = [
-  { label: '全部法規', value: '' },
+  { label: '全部六部法規', value: '' },
   { label: '營造安全衛生設施標準 (N0060014)', value: 'N0060014' },
   { label: '職業安全衛生設施規則 (N0060009)', value: 'N0060009' },
   { label: '職業安全衛生法 (N0060001)', value: 'N0060001' },
+  { label: '職業安全衛生法施行細則 (N0060002)', value: 'N0060002' },
+  { label: '職業安全衛生管理辦法 (N0060027)', value: 'N0060027' },
+  { label: '職業安全衛生教育訓練規則 (N0060010)', value: 'N0060010' },
 ];
 
 const operatorOptions = ['>=', '<=', '>', '<', '=', 'RANGE', 'REQUIREMENT'];

@@ -31,6 +31,9 @@ interface ImportedJsonReg {
     topic_tags: string[];
     official_url: string;
     effective_status: RegulationArticleRecord['effective_status'];
+    article_status?: RegulationArticleRecord['article_status'];
+    article_effective_date?: string | null;
+    article_effective_note?: string;
   }>;
 }
 
@@ -123,6 +126,9 @@ export function createMemoryRegulationFixtures(): {
         topic_tags: JSON.stringify(a.topic_tags),
         official_url: a.official_url,
         effective_status: a.effective_status,
+        article_status: a.article_status,
+        article_effective_date: a.article_effective_date ?? null,
+        article_effective_note: a.article_effective_note ?? '',
       });
     }
   }

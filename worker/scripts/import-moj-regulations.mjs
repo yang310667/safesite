@@ -42,7 +42,7 @@ const SOURCES = [
     key: 'regulations',
     datasetId: '18290',
     url: 'https://sendlaw.moj.gov.tw/PublicData/GetFile.ashx?DType=XML&AuData=CM',
-    targetPcodes: ['N0060009', 'N0060014'],
+    targetPcodes: ['N0060009', 'N0060014', 'N0060002', 'N0060027', 'N0060010'],
   },
 ];
 
@@ -70,6 +70,13 @@ const TOPIC_RULES = [
   {
     topic: '危害告知',
     keywords: ['危害告知', '事前告知', '工作環境', '危害因素', '防災措施', '應採取之措施'],
+  },
+  {
+    topic: '一般職安管理',
+    keywords: [
+      '安全衛生工作守則', '安全衛生管理人員', '職業安全衛生管理計畫', '自動檢查',
+      '安全衛生委員會', '教育訓練', '在職教育訓練', '業務主管', '管理師', '管理員',
+    ],
   },
 ];
 
@@ -193,32 +200,82 @@ function parsePostponedArticleNos(effectiveNote) {
 }
 
 /**
- * Determine regulation-level & article-level effective_status conservatively:
- * - Repealed flag ('廢') -> ABOLISHED
- * - If effectiveDate > today AND effectiveNote specifies individual postponed articles,
- *   the regulation remains EFFECTIVE for existing articles while those specific articles
- *   are marked NOT_YET_EFFECTIVE!
- * - If effectiveDate > today without article-level scoping -> whole regulation NOT_YET_EFFECTIVE.
+ * Determine regulation-level & article-level status and per-article effective dates conservatively:
+ * - Repealed flag ('廢') -> regStatus: 'ABOLISHED', articleStatus: 'repealed'
+ * - If effectiveDate > today AND effectiveNote specifies individual postponed articles:
+ *   only those specific articles get article_status='pending' + article_effective_date=effectiveDate;
+ *   all other non-deleted articles stay article_status='active' with article_effective_date=null (never mis-stamped!).
+ * - If effectiveDate <= today AND effectiveNote lists specific amended articles:
+ *   those specific articles get article_effective_date=effectiveDate while unamended articles stay null.
+ * - If effectiveDate is absent and status cannot be confirmed -> 'unknown' ('PENDING_CONFIRMATION').
  */
 function determineEffectiveInfo(modifiedDate, effectiveDate, effectiveNote, abolishFlag) {
   const today = new Date().toISOString().slice(0, 10);
+  const scopedArticles = parsePostponedArticleNos(effectiveNote);
+
   if (abolishFlag && abolishFlag.includes('廢')) {
-    return { regStatus: 'ABOLISHED', postponedArticles: new Set() };
+    return {
+      regStatus: 'ABOLISHED',
+      regArticleStatus: 'repealed',
+      postponedArticles: new Set(),
+      scopedActiveArticles: new Set(),
+      regEffectiveDateForActive: null,
+      postponedEffectiveDate: null,
+    };
   }
   if (effectiveDate && effectiveDate > today) {
-    const postponed = parsePostponedArticleNos(effectiveNote);
-    if (postponed.size > 0) {
-      return { regStatus: 'EFFECTIVE', postponedArticles: postponed };
+    if (scopedArticles.size > 0) {
+      return {
+        regStatus: 'EFFECTIVE',
+        regArticleStatus: 'active',
+        postponedArticles: scopedArticles,
+        scopedActiveArticles: new Set(),
+        regEffectiveDateForActive: null,
+        postponedEffectiveDate: effectiveDate,
+      };
     }
-    return { regStatus: 'NOT_YET_EFFECTIVE', postponedArticles: new Set() };
+    return {
+      regStatus: 'NOT_YET_EFFECTIVE',
+      regArticleStatus: 'pending',
+      postponedArticles: new Set(),
+      scopedActiveArticles: new Set(),
+      regEffectiveDateForActive: null,
+      postponedEffectiveDate: effectiveDate,
+    };
   }
   if (effectiveNote && /尚未施行|施行日期.*另定之/.test(effectiveNote) && !effectiveDate) {
-    return { regStatus: 'PENDING_CONFIRMATION', postponedArticles: new Set() };
+    return {
+      regStatus: 'PENDING_CONFIRMATION',
+      regArticleStatus: 'unknown',
+      postponedArticles: new Set(),
+      scopedActiveArticles: new Set(),
+      regEffectiveDateForActive: null,
+      postponedEffectiveDate: null,
+    };
   }
   if (effectiveDate || modifiedDate) {
-    return { regStatus: 'EFFECTIVE', postponedArticles: new Set() };
+    return {
+      regStatus: 'EFFECTIVE',
+      regArticleStatus: 'active',
+      postponedArticles: new Set(),
+      scopedActiveArticles: scopedArticles,
+      regEffectiveDateForActive: effectiveDate || null,
+      postponedEffectiveDate: null,
+    };
   }
-  return { regStatus: 'PENDING_CONFIRMATION', postponedArticles: new Set() };
+  return {
+    regStatus: 'PENDING_CONFIRMATION',
+    regArticleStatus: 'unknown',
+    postponedArticles: new Set(),
+    scopedActiveArticles: new Set(),
+    regEffectiveDateForActive: null,
+    postponedEffectiveDate: null,
+  };
+}
+
+function isRepealedArticleText(fullText) {
+  const compact = (fullText || '').replace(/\s+/g, '');
+  return !compact || /^[（(](?:刪除|廢止|停止適用)[）)]$/.test(compact);
 }
 
 function parseTargetRegulationsFromXml(xmlPath, targetPcodes, datasetId) {
@@ -241,12 +298,14 @@ function parseTargetRegulationsFromXml(xmlPath, targetPcodes, datasetId) {
     const effectiveDate = formatMojDate(getTagText(block, '生效日期'));
     const effectiveNote = getTagText(block, '生效內容');
     const abolishFlag = getTagText(block, '廢止註記');
-    const { regStatus: effectiveStatus, postponedArticles } = determineEffectiveInfo(
-      modifiedDate,
-      effectiveDate,
-      effectiveNote,
-      abolishFlag
-    );
+    const {
+      regStatus: effectiveStatus,
+      regArticleStatus,
+      postponedArticles,
+      scopedActiveArticles,
+      regEffectiveDateForActive,
+      postponedEffectiveDate,
+    } = determineEffectiveInfo(modifiedDate, effectiveDate, effectiveNote, abolishFlag);
 
     const contentBlockMatch = block.match(/<法規內容>([\s\S]*?)<\/法規內容>/);
     const contentBlock = contentBlockMatch ? contentBlockMatch[1] : '';
@@ -264,11 +323,46 @@ function parseTargetRegulationsFromXml(xmlPath, targetPcodes, datasetId) {
         const fullText = getTagText(artBlock, '條文內容');
         if (!articleNo) continue;
         const normalized = normalizeArticleNo(articleNo);
-        const topics = detectTopics(currentChapter, fullText);
         const articleUrl = `https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=${pcode}&flno=${encodeURIComponent(normalized)}`;
-        const articleStatus = postponedArticles.has(normalized)
-          ? 'NOT_YET_EFFECTIVE'
-          : effectiveStatus;
+
+        let articleStatus = regArticleStatus;
+        let legacyEffectiveStatus = effectiveStatus;
+        let articleEffectiveDate = null;
+        let articleEffectiveNote = '';
+
+        if (isRepealedArticleText(fullText)) {
+          articleStatus = 'repealed';
+          legacyEffectiveStatus = 'ABOLISHED';
+          articleEffectiveDate = null;
+          articleEffectiveNote = '本條文已刪除或廢止，僅保留歷史條號紀錄，不得作為現行法規依據。';
+        } else if (postponedArticles.has(normalized)) {
+          articleStatus = 'pending';
+          legacyEffectiveStatus = 'NOT_YET_EFFECTIVE';
+          articleEffectiveDate = postponedEffectiveDate;
+          articleEffectiveNote = effectiveNote || `預定自 ${postponedEffectiveDate} 施行（尚未生效）。`;
+        } else if (articleStatus === 'pending') {
+          articleEffectiveDate = postponedEffectiveDate;
+          articleEffectiveNote = effectiveNote || '';
+        } else if (articleStatus === 'active') {
+          // Only stamp effectiveDate onto articles explicitly covered by that effective_note,
+          // or when no partial article scoping exists and effectiveDate <= today
+          if (scopedActiveArticles.size > 0) {
+            if (scopedActiveArticles.has(normalized)) {
+              articleEffectiveDate = regEffectiveDateForActive;
+              articleEffectiveNote = effectiveNote;
+            } else {
+              articleEffectiveDate = null;
+              articleEffectiveNote = '現行有效條文（未受本次延後或指定施行日影響）。';
+            }
+          } else if (postponedArticles.size === 0 && regEffectiveDateForActive) {
+            articleEffectiveDate = regEffectiveDateForActive;
+          } else {
+            articleEffectiveDate = null;
+            articleEffectiveNote = '現行有效條文（法規內僅部分條文延後施行，本條文不受影響）。';
+          }
+        }
+
+        const topics = articleStatus === 'repealed' ? [] : detectTopics(currentChapter, fullText);
         articles.push({
           id: `${pcode}-${normalized}`,
           pcode,
@@ -279,10 +373,17 @@ function parseTargetRegulationsFromXml(xmlPath, targetPcodes, datasetId) {
           full_text: fullText,
           topic_tags: topics,
           official_url: articleUrl,
-          effective_status: articleStatus,
+          effective_status: legacyEffectiveStatus,
+          article_status: articleStatus,
+          article_effective_date: articleEffectiveDate,
+          article_effective_note: articleEffectiveNote,
         });
       }
     }
+
+    // Regulation-level effective_date should NOT mislead users into thinking all articles take effect in the future
+    const regDisplayEffectiveDate =
+      postponedArticles.size > 0 ? null : effectiveDate || null;
 
     results.push({
       id: `REG-${pcode}`,
@@ -293,7 +394,7 @@ function parseTargetRegulationsFromXml(xmlPath, targetPcodes, datasetId) {
       dataset_id: datasetId,
       official_url: url || `https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=${pcode}`,
       modified_date: modifiedDate,
-      effective_date: effectiveDate || modifiedDate,
+      effective_date: regDisplayEffectiveDate,
       effective_note: effectiveNote,
       version_label: modifiedDate ? `MOJ-${modifiedDate}` : 'MOJ-UNKNOWN',
       effective_status: effectiveStatus,
@@ -360,8 +461,80 @@ function generateSqlMigration(regulations) {
   return lines.join('\n');
 }
 
+function generateExpansionSql(regulations, targetPcodes) {
+  const subset = regulations.filter((r) => targetPcodes.includes(r.pcode));
+  const lines = [
+    '-- Auto-generated by worker/scripts/import-moj-regulations.mjs (Day 5 Phase 4 Incremental Expansion)',
+    '-- Source: Taiwan Ministry of Justice Official Open Data (data.gov.tw dataset 18290)',
+    `-- Generated At: ${new Date().toISOString()}`,
+    '-- Includes per-article article_status, article_effective_date, article_effective_note, and initial version snapshot.',
+    '',
+  ];
+  for (const reg of subset) {
+    lines.push(
+      `INSERT OR REPLACE INTO regulations (id, pcode, name, category, source_type, official_url, modified_date, effective_date, effective_note, version_label, effective_status, last_synced_at) VALUES (${[
+        sqlEscape(reg.id),
+        sqlEscape(reg.pcode),
+        sqlEscape(reg.name),
+        sqlEscape(reg.category),
+        sqlEscape('NATIONAL_LAW'),
+        sqlEscape(reg.official_url),
+        sqlEscape(reg.modified_date),
+        sqlEscape(reg.effective_date),
+        sqlEscape(reg.effective_note),
+        sqlEscape(reg.version_label),
+        sqlEscape(reg.effective_status),
+        sqlEscape(reg.last_synced_at),
+      ].join(', ')});`
+    );
+    for (const art of reg.articles) {
+      lines.push(
+        `INSERT OR REPLACE INTO regulation_articles (id, regulation_id, pcode, chapter, article_no, article_no_normalized, paragraphs_json, full_text, topic_tags, official_url, effective_status, article_status, article_effective_date, article_effective_note) VALUES (${[
+          sqlEscape(art.id),
+          sqlEscape(reg.id),
+          sqlEscape(art.pcode),
+          sqlEscape(art.chapter),
+          sqlEscape(art.article_no),
+          sqlEscape(art.article_no_normalized),
+          sqlEscape(JSON.stringify(art.paragraphs)),
+          sqlEscape(art.full_text),
+          sqlEscape(JSON.stringify(art.topic_tags)),
+          sqlEscape(art.official_url),
+          sqlEscape(art.effective_status),
+          sqlEscape(art.article_status),
+          sqlEscape(art.article_effective_date),
+          sqlEscape(art.article_effective_note),
+        ].join(', ')});`
+      );
+    }
+    lines.push(
+      `INSERT OR REPLACE INTO regulation_versions (id, regulation_id, pcode, regulation_name, version_label, modified_date, effective_date, effective_status, article_count, source_url, articles_snapshot_json, is_active, created_at, activated_at, activated_by) VALUES (${[
+        sqlEscape(`VER-${reg.pcode}-${reg.version_label}`),
+        sqlEscape(reg.id),
+        sqlEscape(reg.pcode),
+        sqlEscape(reg.name),
+        sqlEscape(reg.version_label),
+        sqlEscape(reg.modified_date),
+        sqlEscape(reg.effective_date),
+        sqlEscape(reg.effective_status),
+        reg.articles.length,
+        sqlEscape(reg.official_url),
+        sqlEscape('[]'),
+        1,
+        sqlEscape(reg.last_synced_at),
+        sqlEscape(reg.last_synced_at),
+        sqlEscape('PHASE4_INCREMENTAL_IMPORT'),
+      ].join(', ')});`
+    );
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
 function main() {
   const fromCache = process.argv.includes('--from-cache');
+  const expandArg = process.argv.find((a) => a.startsWith('--expand-sql='));
+  const expandPcodeArg = process.argv.find((a) => a.startsWith('--expand-pcodes='));
   const allRegulations = [];
 
   for (const source of SOURCES) {
@@ -383,13 +556,24 @@ function main() {
   const jsonPath = path.join(DATA_DIR, 'imported-regulations.json');
   fs.writeFileSync(jsonPath, JSON.stringify(allRegulations, null, 2), 'utf-8');
 
+  const coreOnly = allRegulations.filter((r) => ['N0060001', 'N0060009', 'N0060014'].includes(r.pcode));
   const sqlPath = path.join(MIGRATIONS_DIR, '0002_seed_official_regulations.sql');
-  fs.writeFileSync(sqlPath, generateSqlMigration(allRegulations), 'utf-8');
+  fs.writeFileSync(sqlPath, generateSqlMigration(coreOnly), 'utf-8');
+
+  if (expandArg && expandPcodeArg) {
+    const outFile = path.join(MIGRATIONS_DIR, expandArg.split('=')[1]);
+    const pcodes = expandPcodeArg.split('=')[1].split(',').map((s) => s.trim()).filter(Boolean);
+    fs.writeFileSync(outFile, generateExpansionSql(allRegulations, pcodes), 'utf-8');
+    console.log(`[MOJ Importer] Wrote incremental expansion SQL: ${outFile}`);
+  }
 
   console.log('\n[MOJ Importer] Successfully extracted official regulations:');
   for (const reg of allRegulations) {
+    const activeCount = reg.articles.filter((a) => a.article_status === 'active').length;
+    const pendingCount = reg.articles.filter((a) => a.article_status === 'pending').length;
+    const repealedCount = reg.articles.filter((a) => a.article_status === 'repealed').length;
     console.log(
-      `  - ${reg.pcode} ${reg.name}: ${reg.articles.length} articles (modified=${reg.modified_date}, effective=${reg.effective_date}, status=${reg.effective_status})`
+      `  - ${reg.pcode} ${reg.name}: ${reg.articles.length} articles (active=${activeCount}, pending=${pendingCount}, repealed=${repealedCount}, modified=${reg.modified_date}, status=${reg.effective_status})`
     );
   }
   console.log(`[MOJ Importer] Wrote JSON: ${jsonPath}`);

@@ -55,17 +55,21 @@
     <template v-else>
       <!-- Main Professional Search Box -->
       <div class="ss-card q-pa-md q-mb-md">
-        <div class="row q-col-gutter-sm items-center">
+        <div class="row q-col-gutter-sm items-end">
           <div class="col-12 col-sm">
             <q-input
               v-model="queryText"
+              type="textarea"
+              autogrow
+              :rows="1"
               outlined
               dense
               clearable
               bg-color="white"
               maxlength="300"
-              placeholder="輸入工安規範問題或條號，例如：鷹架工作臺需要多寬？、護欄規格限制、職安法第26條..."
-              @keyup.enter="runSearch"
+              input-style="max-height: 120px; line-height: 1.5"
+              placeholder="輸入工安規範、現場情境或條號（Enter 查詢、Shift+Enter 換行），例如：三公尺高的平台沒有護欄，但作業人員已穿安全帶..."
+              @keydown.enter.exact.prevent="runSearch"
             >
               <template #prepend>
                 <q-icon name="gavel" color="primary" />
@@ -116,17 +120,59 @@
         </div>
       </div>
 
-      <!-- 6 Priority Topic Cards -->
-      <div class="row q-col-gutter-sm q-mb-md">
-        <div v-for="topic in displayTopics" :key="topic.id" class="col-6 col-sm-4 col-lg-2">
-          <div
-            class="ss-card q-pa-sm full-height cursor-pointer ss-topic-card"
-            :class="{ 'ss-topic-active': activeTopic === topic.id }"
-            @click="selectTopic(topic)"
-          >
-            <div class="text-body2 text-weight-bold text-grey-9">{{ topic.label }}</div>
-            <div class="text-caption text-grey-6 q-mt-xs ss-topic-desc">
-              {{ topic.articleCount ? `${topic.articleCount} 條相關 · ${topic.verifiedRequirementCount} 項驗證規範` : topic.sampleQuery }}
+      <!-- Auto-collapsible Priority Topic Cards (Collapses automatically once a query returns!) -->
+      <div class="q-mb-md">
+        <div
+          v-if="!topicsExpanded"
+          class="ss-card q-px-md q-py-xs row items-center justify-between"
+        >
+          <div class="row items-center q-gutter-xs text-caption text-grey-7">
+            <q-icon name="category" size="16px" color="primary" />
+            <span>主題分類（已自動收合以聚焦回答）</span>
+            <q-chip
+              v-if="activeTopic"
+              dense
+              outline
+              size="sm"
+              color="primary"
+              :label="activeTopic"
+            />
+          </div>
+          <q-btn
+            flat
+            dense
+            size="sm"
+            color="primary"
+            icon="expand_more"
+            label="展開主題分類"
+            @click="topicsExpanded = true"
+          />
+        </div>
+
+        <div v-else>
+          <div v-if="queryResult" class="row justify-end q-mb-xs">
+            <q-btn
+              flat
+              dense
+              size="sm"
+              color="grey-7"
+              icon="expand_less"
+              label="收合主題分類"
+              @click="topicsExpanded = false"
+            />
+          </div>
+          <div class="row q-col-gutter-sm">
+            <div v-for="topic in displayTopics" :key="topic.id" class="col-6 col-sm-4 col-lg-2">
+              <div
+                class="ss-card q-pa-sm full-height cursor-pointer ss-topic-card"
+                :class="{ 'ss-topic-active': activeTopic === topic.id }"
+                @click="selectTopic(topic)"
+              >
+                <div class="text-body2 text-weight-bold text-grey-9">{{ topic.label }}</div>
+                <div class="text-caption text-grey-6 q-mt-xs ss-topic-desc">
+                  {{ topic.articleCount ? `${topic.articleCount} 條相關 · ${topic.verifiedRequirementCount} 項規範` : topic.sampleQuery }}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -211,7 +257,7 @@
             <div
               v-for="req in queryResult.keyRequirements"
               :key="req.id"
-              :class="queryResult.keyRequirements.length === 1 ? 'col-12' : 'col-12 col-lg-6'"
+              :class="queryResult.keyRequirements.length === 1 ? 'col-12' : 'col-12 col-md-6'"
             >
               <div class="ss-card q-pa-md full-height ss-req-card">
                 <div class="row items-start justify-between q-col-gutter-sm q-mb-sm">
@@ -224,7 +270,10 @@
                     </div>
                   </div>
                   <div class="col-auto">
-                    <q-badge color="positive" label="已驗證規範" />
+                    <q-badge
+                      :color="tierBadgeColor(req.verificationTier)"
+                      :label="req.verificationTierLabel || '官方法規原文比對通過'"
+                    />
                   </div>
                 </div>
 
@@ -239,16 +288,16 @@
                   </div>
                 </div>
 
-                <!-- Mandatory Applicable Conditions & Exceptions (Always visible!) -->
-                <div class="q-mb-sm">
-                  <div class="text-caption text-weight-bold text-grey-9">適用條件與情境</div>
-                  <div class="text-body2 text-grey-8 q-mt-xs ss-wrap-text">
+                <!-- Distinct High-Legibility Applicable Conditions & Exceptions -->
+                <div class="ss-condition-box q-pa-sm q-mb-sm rounded-borders">
+                  <div class="text-caption text-weight-bold text-teal-9">適用條件與情境</div>
+                  <div class="text-body2 text-grey-9 q-mt-xs ss-wrap-text">
                     {{ req.applicableConditions }}
                   </div>
                 </div>
-                <div class="q-mb-sm">
-                  <div class="text-caption text-weight-bold text-grey-8">例外與限制條件</div>
-                  <div class="text-body2 text-grey-7 q-mt-xs ss-wrap-text">
+                <div class="ss-exception-box q-pa-sm q-mb-sm rounded-borders">
+                  <div class="text-caption text-weight-bold text-amber-10">例外與限制條件</div>
+                  <div class="text-body2 text-grey-9 q-mt-xs ss-wrap-text">
                     {{ req.exceptions }}
                   </div>
                 </div>
@@ -399,8 +448,8 @@
                           《{{ cit.regulationName }}》{{ cit.articleNo }}
                         </span>
                         <q-badge
-                          :color="cit.effectiveStatus === 'EFFECTIVE' ? 'positive' : 'negative'"
-                          :label="cit.effectiveStatus === 'EFFECTIVE' ? '現行有效' : '尚未生效／非現行'"
+                          :color="articleStatusColor(cit.articleStatus, cit.effectiveStatus)"
+                          :label="articleStatusLabel(cit.articleStatus, cit.effectiveStatus)"
                         />
                         <q-badge
                           v-if="highlightsForArticle(cit.articleId).length > 0 && highlightEnabled"
@@ -410,7 +459,13 @@
                         />
                       </div>
                       <div class="text-caption text-grey-6">
-                        {{ cit.chapter }} · 修正日 {{ cit.modifiedDate || '—' }} · 生效日 {{ cit.effectiveDate || '—' }}
+                        {{ cit.chapter }} · 法規修正日 {{ cit.modifiedDate || '待確認' }}
+                        <span v-if="cit.articleEffectiveDate">
+                          · 本條文施行日 {{ cit.articleEffectiveDate }}
+                        </span>
+                        <span v-else-if="cit.articleStatus === 'active'">
+                          · 本條文現行有效
+                        </span>
                       </div>
                     </q-item-section>
                   </template>
@@ -624,6 +679,28 @@ const route = useRoute();
 
 const activeModuleTab = ref<'lookup' | 'kb' | 'governance'>('lookup');
 const kbTargetArticleId = ref<string | null>(null);
+const topicsExpanded = ref(true);
+
+function tierBadgeColor(tier?: string): string {
+  if (tier === 'EHS_HUMAN_VERIFIED') return 'positive';
+  if (tier === 'AI_EXTRACTED_PENDING') return 'warning';
+  return 'teal-8';
+}
+
+function articleStatusLabel(status?: string, legacy?: string): string {
+  if (status === 'active' || (!status && legacy === 'EFFECTIVE')) return '現行有效';
+  if (status === 'pending' || (!status && legacy === 'NOT_YET_EFFECTIVE')) return '尚未生效';
+  if (status === 'repealed' || (!status && legacy === 'ABOLISHED')) return '已刪除／廢止';
+  if (status === 'historical') return '歷史版本';
+  return '待確認';
+}
+
+function articleStatusColor(status?: string, legacy?: string): string {
+  if (status === 'active' || (!status && legacy === 'EFFECTIVE')) return 'positive';
+  if (status === 'pending' || (!status && legacy === 'NOT_YET_EFFECTIVE')) return 'warning';
+  if (status === 'repealed' || (!status && legacy === 'ABOLISHED')) return 'grey-7';
+  return 'negative';
+}
 
 const queryText = ref('');
 const searchMode = ref<'ai' | 'raw'>('ai');
@@ -704,10 +781,13 @@ const fallbackTopics: RegulationCategoryItem[] = [
 const displayTopics = computed(() => (categories.value.length > 0 ? categories.value : fallbackTopics));
 
 const pcodeOptions = [
-  { label: '全部三部核心法規', value: '' },
+  { label: '全部六部收錄法規', value: '' },
   { label: '營造安全衛生設施標準 (N0060014)', value: 'N0060014' },
   { label: '職業安全衛生設施規則 (N0060009)', value: 'N0060009' },
   { label: '職業安全衛生法 (N0060001)', value: 'N0060001' },
+  { label: '職業安全衛生法施行細則 (N0060002)', value: 'N0060002' },
+  { label: '職業安全衛生管理辦法 (N0060027)', value: 'N0060027' },
+  { label: '職業安全衛生教育訓練規則 (N0060010)', value: 'N0060010' },
 ];
 
 async function initBackendMetadata() {
@@ -733,6 +813,7 @@ async function runAiQuery() {
   try {
     const res = await regulationApiService.queryRegulations(q);
     queryResult.value = res;
+    topicsExpanded.value = false;
     initExpandedForCitations(res);
   } catch (err) {
     queryResult.value = null;
@@ -839,6 +920,14 @@ watch(
 .ss-value-hero {
   background-color: #f8fafc;
   border: 1px solid #e2e8f0;
+}
+.ss-condition-box {
+  background-color: #f0fdfa;
+  border-left: 3px solid #0f766e;
+}
+.ss-exception-box {
+  background-color: #fffbeb;
+  border-left: 3px solid #d97706;
 }
 .ss-hero-number {
   font-size: 28px;

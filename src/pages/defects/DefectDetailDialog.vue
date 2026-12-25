@@ -64,6 +64,96 @@
           </div>
         </div>
 
+        <!-- Phase 5: Contextual Related Regulation Lookup (Never auto-approves defect or site compliance!) -->
+        <div class="ss-card q-pa-md" style="border-left: 3px solid #0f766e">
+          <div class="row items-center justify-between q-col-gutter-sm">
+            <div class="col">
+              <div class="row items-center q-gutter-xs">
+                <q-icon name="gavel" color="primary" size="18px" />
+                <span class="text-subtitle2 text-weight-bold text-grey-9">相關官方法規與法源依據查核</span>
+              </div>
+              <div class="text-caption text-grey-7">
+                僅傳送缺失類型與去識別化危害描述查詢現行台灣工安法規；系統不自動判定缺失已改善或現場已合規。
+              </div>
+            </div>
+            <div class="col-auto row q-gutter-xs">
+              <q-btn
+                unelevated
+                dense
+                size="sm"
+                color="primary"
+                icon="search"
+                label="查詢相關法規"
+                :loading="loadingRegs"
+                @click="handleLookupRegulations"
+              />
+              <q-btn
+                v-if="regResult"
+                outline
+                dense
+                size="sm"
+                color="secondary"
+                icon="open_in_new"
+                label="於法規快查開啟"
+                @click="openInRegulationPage"
+              />
+            </div>
+          </div>
+
+          <div v-if="regError" class="text-negative text-caption q-mt-sm">
+            {{ regError }}
+          </div>
+
+          <div v-else-if="regResult" class="q-mt-md q-gutter-sm">
+            <div class="text-body2 text-grey-9" style="white-space: pre-line; line-height: 1.6">
+              {{ regResult.answer }}
+            </div>
+
+            <div v-if="regResult.keyRequirements.length > 0" class="row q-col-gutter-xs">
+              <div v-for="req in regResult.keyRequirements.slice(0, 2)" :key="req.id" class="col-12 col-sm-6">
+                <div class="q-pa-sm rounded-borders bg-grey-1" style="border: 1px solid #e2e8f0">
+                  <div class="text-caption text-weight-bold text-primary">
+                    {{ req.requirementItem }}：{{ req.formattedValue }}
+                  </div>
+                  <div class="text-caption text-grey-8 q-mt-xs">
+                    <b>適用條件：</b>{{ req.applicableConditions }}
+                  </div>
+                  <div class="text-caption text-grey-7">
+                    <b>法源：</b>《{{ req.regulationName }}》{{ req.articleNo }}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="regResult.citations.length > 0" class="row items-center q-gutter-xs">
+              <span class="text-caption text-grey-7">官方條文依據：</span>
+              <q-btn
+                v-for="cit in regResult.citations"
+                :key="cit.articleId"
+                outline
+                dense
+                size="xs"
+                color="primary"
+                icon-right="open_in_new"
+                :label="`《${cit.regulationName}》${cit.articleNo}`"
+                :href="cit.officialUrl"
+                target="_blank"
+              />
+            </div>
+
+            <div v-if="regResult.safetyNotes.length > 0" class="q-pa-sm rounded-borders bg-amber-1 text-caption text-grey-9">
+              <b>建議現場人工確認事項：</b>
+              <ul class="q-my-none q-pl-md">
+                <li v-for="note in regResult.safetyNotes.slice(0, 3)" :key="note">{{ note }}</li>
+              </ul>
+            </div>
+
+            <div class="text-caption text-grey-6">
+              ※ 以上法規資訊僅供缺失改善與複查對照參考，不得作為缺失已改善完成、現場已合規或允許開工之自動判定。
+            </div>
+          </div>
+        </div>
+
         <!-- Before & After Photo Comparison -->
         <div class="row q-col-gutter-md">
           <div class="col-12 col-md-6">
@@ -192,11 +282,17 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { useQuasar } from 'quasar';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { DEFECT_STATUS_META, DEFECT_TYPE_LABELS } from '@/constants/safety';
 import { isDefectOverdue } from '@/utils/defectStateMachine';
+import { buildNonSensitiveDefectRegulationQuery } from '@/utils/defectRegulationQuery';
+import {
+  regulationApiService,
+  type RegulationQueryResponse,
+} from '@/services/regulationApiService';
 import StatusBadge from '@/components/common/StatusBadge.vue';
 import RiskBadge from '@/components/common/RiskBadge.vue';
 import PhotoUploader from '@/components/forms/PhotoUploader.vue';
@@ -210,6 +306,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void }>();
 
 const $q = useQuasar();
+const router = useRouter();
 const auth = useAuthStore();
 const store = usePlatformStore();
 
@@ -217,6 +314,10 @@ const busy = ref(false);
 const fixDescription = ref('');
 const fixAfterPhotoIds = ref<string[]>([]);
 const reviewComment = ref('');
+const loadingRegs = ref(false);
+const regResult = ref<RegulationQueryResponse | null>(null);
+const regError = ref<string | null>(null);
+const lastRegQuery = ref('');
 
 const assignForm = reactive({
   contractorId: '',
@@ -238,9 +339,40 @@ watch(
     assignForm.contractorId = d.contractorId;
     assignForm.responsiblePerson = d.responsiblePerson;
     assignForm.dueDate = d.dueDate;
+    regResult.value = null;
+    regError.value = null;
+    lastRegQuery.value = '';
   },
   { immediate: true }
 );
+
+async function handleLookupRegulations() {
+  if (!defect.value) return;
+  loadingRegs.value = true;
+  regError.value = null;
+  const q = buildNonSensitiveDefectRegulationQuery({
+    defectType: defect.value.defectType,
+    description: defect.value.description,
+    potentialHazard: defect.value.potentialHazard,
+  });
+  lastRegQuery.value = q;
+  try {
+    regResult.value = await regulationApiService.queryRegulations(q);
+  } catch (err) {
+    regResult.value = null;
+    regError.value = err instanceof Error ? err.message : '無法連線至法規查詢後端';
+  } finally {
+    loadingRegs.value = false;
+  }
+}
+
+function openInRegulationPage() {
+  emit('update:modelValue', false);
+  void router.push({
+    path: '/regulations',
+    query: lastRegQuery.value ? { q: lastRegQuery.value } : undefined,
+  });
+}
 
 const canEditFixSection = computed(() => {
   if (!defect.value) return false;

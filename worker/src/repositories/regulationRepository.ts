@@ -26,7 +26,11 @@ export interface KbOverviewRegulationItem {
   lastSyncedAt: string;
   totalArticles: number;
   effectiveArticles: number;
+  activeArticles: number;
   futureArticles: number;
+  pendingArticles: number;
+  repealedArticles: number;
+  unknownArticles: number;
   approvedRequirements: number;
   pendingRequirements: number;
   outdatedRequirements: number;
@@ -90,9 +94,14 @@ export interface RegulationDataStore {
   getKbOverview?(): Promise<{
     regulations: KbOverviewRegulationItem[];
     requirementCounts: Record<NormalizedReviewStatus, number>;
+    verificationTierCounts: Record<'MOJ_TEXT_MATCHED' | 'AI_EXTRACTED_PENDING' | 'EHS_HUMAN_VERIFIED', number>;
     totalArticles: number;
     effectiveArticles: number;
+    activeArticles: number;
     futureArticles: number;
+    pendingArticles: number;
+    repealedArticles: number;
+    unknownArticles: number;
     aliasCount: number;
   }>;
   getChapters?(pcode: string): Promise<KbChapterSummary[]>;
@@ -217,16 +226,19 @@ export class D1RegulationRepository implements RegulationDataStore {
   }
 
   async getVerifiedRequirements(): Promise<SafetyRequirementRecord[]> {
+    const today = new Date().toISOString().slice(0, 10);
     const res = await this.db
       .prepare(
-        `SELECT sr.*, r.name AS regulation_name, a.official_url, a.effective_status
+        `SELECT sr.*, r.name AS regulation_name, a.official_url, a.effective_status, a.article_status, a.article_effective_date
          FROM safety_requirements sr
          JOIN regulations r ON r.id = sr.regulation_id
          JOIN regulation_articles a ON a.id = sr.article_id
          WHERE sr.review_status IN ('approved', 'VERIFIED')
-           AND a.effective_status = 'EFFECTIVE'
+           AND COALESCE(a.article_status, CASE a.effective_status WHEN 'EFFECTIVE' THEN 'active' ELSE 'pending' END) = 'active'
+           AND (a.article_effective_date IS NULL OR a.article_effective_date <= ?1)
            AND r.effective_status = 'EFFECTIVE'`
       )
+      .bind(today)
       .all<SafetyRequirementRecord>();
     return res.results ?? [];
   }
@@ -272,7 +284,12 @@ export class D1RegulationRepository implements RegulationDataStore {
       FROM regulation_articles a
       JOIN regulations r ON r.id = a.regulation_id
       ${where}
-      ORDER BY CASE WHEN a.effective_status = 'EFFECTIVE' THEN 0 ELSE 1 END, a.pcode DESC, a.id ASC
+      ORDER BY CASE COALESCE(a.article_status, CASE a.effective_status WHEN 'EFFECTIVE' THEN 'active' ELSE 'pending' END)
+                 WHEN 'active' THEN 0
+                 WHEN 'pending' THEN 1
+                 ELSE 2
+               END,
+               a.pcode DESC, a.id ASC
       LIMIT ?${limitParam}
     `;
 
@@ -282,7 +299,10 @@ export class D1RegulationRepository implements RegulationDataStore {
 
   async getTopicCounts(): Promise<Record<string, number>> {
     const res = await this.db
-      .prepare(`SELECT topic_tags FROM regulation_articles WHERE effective_status = 'EFFECTIVE'`)
+      .prepare(
+        `SELECT topic_tags FROM regulation_articles
+         WHERE COALESCE(article_status, CASE effective_status WHEN 'EFFECTIVE' THEN 'active' ELSE 'pending' END) = 'active'`
+      )
       .all<{ topic_tags: string }>();
     const counts: Record<string, number> = {};
     for (const row of res.results ?? []) {
@@ -363,24 +383,28 @@ export class D1RegulationRepository implements RegulationDataStore {
         .prepare(
           `SELECT regulation_id,
                   COUNT(*) AS total_articles,
-                  SUM(CASE WHEN effective_status = 'EFFECTIVE' THEN 1 ELSE 0 END) AS effective_articles,
-                  SUM(CASE WHEN effective_status = 'NOT_YET_EFFECTIVE' THEN 1 ELSE 0 END) AS future_articles
+                  SUM(CASE WHEN COALESCE(article_status, CASE effective_status WHEN 'EFFECTIVE' THEN 'active' ELSE 'pending' END) = 'active' THEN 1 ELSE 0 END) AS active_articles,
+                  SUM(CASE WHEN COALESCE(article_status, CASE effective_status WHEN 'NOT_YET_EFFECTIVE' THEN 'pending' ELSE 'active' END) = 'pending' THEN 1 ELSE 0 END) AS pending_articles,
+                  SUM(CASE WHEN COALESCE(article_status, CASE effective_status WHEN 'ABOLISHED' THEN 'repealed' ELSE 'active' END) = 'repealed' THEN 1 ELSE 0 END) AS repealed_articles,
+                  SUM(CASE WHEN COALESCE(article_status, 'active') = 'unknown' THEN 1 ELSE 0 END) AS unknown_articles
            FROM regulation_articles
            GROUP BY regulation_id`
         )
         .all<{
           regulation_id: string;
           total_articles: number;
-          effective_articles: number;
-          future_articles: number;
+          active_articles: number;
+          pending_articles: number;
+          repealed_articles: number;
+          unknown_articles: number;
         }>(),
       this.db
         .prepare(
-          `SELECT regulation_id, review_status, COUNT(*) AS cnt
+          `SELECT regulation_id, review_status, COALESCE(verification_tier, 'MOJ_TEXT_MATCHED') AS verification_tier, COUNT(*) AS cnt
            FROM safety_requirements
-           GROUP BY regulation_id, review_status`
+           GROUP BY regulation_id, review_status, verification_tier`
         )
-        .all<{ regulation_id: string; review_status: string; cnt: number }>(),
+        .all<{ regulation_id: string; review_status: string; verification_tier: string; cnt: number }>(),
       this.db.prepare('SELECT COUNT(*) AS cnt FROM regulation_aliases').first<{ cnt: number }>(),
     ]);
 
@@ -394,6 +418,11 @@ export class D1RegulationRepository implements RegulationDataStore {
       rejected: 0,
       outdated: 0,
     };
+    const verificationTierCounts = {
+      MOJ_TEXT_MATCHED: 0,
+      AI_EXTRACTED_PENDING: 0,
+      EHS_HUMAN_VERIFIED: 0,
+    };
     const perRegReq = new Map<string, Record<NormalizedReviewStatus, number>>();
 
     for (const row of reqStatsRes.results ?? []) {
@@ -405,29 +434,43 @@ export class D1RegulationRepository implements RegulationDataStore {
             : row.review_status === 'OUTDATED' || row.review_status === 'outdated'
               ? 'outdated'
               : 'pending';
-      requirementCounts[norm] += Number(row.cnt || 0);
+      const cnt = Number(row.cnt || 0);
+      requirementCounts[norm] += cnt;
+      if (row.verification_tier === 'EHS_HUMAN_VERIFIED') {
+        verificationTierCounts.EHS_HUMAN_VERIFIED += cnt;
+      } else if (row.verification_tier === 'AI_EXTRACTED_PENDING') {
+        verificationTierCounts.AI_EXTRACTED_PENDING += cnt;
+      } else {
+        verificationTierCounts.MOJ_TEXT_MATCHED += cnt;
+      }
       const bucket = perRegReq.get(row.regulation_id) ?? {
         approved: 0,
         pending: 0,
         rejected: 0,
         outdated: 0,
       };
-      bucket[norm] += Number(row.cnt || 0);
+      bucket[norm] += cnt;
       perRegReq.set(row.regulation_id, bucket);
     }
 
     let totalArticles = 0;
-    let effectiveArticles = 0;
-    let futureArticles = 0;
+    let activeArticles = 0;
+    let pendingArticles = 0;
+    let repealedArticles = 0;
+    let unknownArticles = 0;
 
     const regulations: KbOverviewRegulationItem[] = (regRes.results ?? []).map((r) => {
       const st = artMap.get(r.id);
       const tot = Number(st?.total_articles ?? 0);
-      const eff = Number(st?.effective_articles ?? 0);
-      const fut = Number(st?.future_articles ?? 0);
+      const act = Number(st?.active_articles ?? 0);
+      const pend = Number(st?.pending_articles ?? 0);
+      const rep = Number(st?.repealed_articles ?? 0);
+      const unk = Number(st?.unknown_articles ?? 0);
       totalArticles += tot;
-      effectiveArticles += eff;
-      futureArticles += fut;
+      activeArticles += act;
+      pendingArticles += pend;
+      repealedArticles += rep;
+      unknownArticles += unk;
       const reqB = perRegReq.get(r.id) ?? {
         approved: 0,
         pending: 0,
@@ -448,8 +491,12 @@ export class D1RegulationRepository implements RegulationDataStore {
         effectiveStatus: r.effective_status,
         lastSyncedAt: r.last_synced_at,
         totalArticles: tot,
-        effectiveArticles: eff,
-        futureArticles: fut,
+        effectiveArticles: act,
+        activeArticles: act,
+        futureArticles: pend,
+        pendingArticles: pend,
+        repealedArticles: rep,
+        unknownArticles: unk,
         approvedRequirements: reqB.approved,
         pendingRequirements: reqB.pending,
         outdatedRequirements: reqB.outdated,
@@ -459,9 +506,14 @@ export class D1RegulationRepository implements RegulationDataStore {
     return {
       regulations,
       requirementCounts,
+      verificationTierCounts,
       totalArticles,
-      effectiveArticles,
-      futureArticles,
+      effectiveArticles: activeArticles,
+      activeArticles,
+      futureArticles: pendingArticles,
+      pendingArticles,
+      repealedArticles,
+      unknownArticles,
       aliasCount: Number(aliasRes?.cnt ?? 0),
     };
   }
@@ -630,6 +682,12 @@ export class D1RegulationRepository implements RegulationDataStore {
     const now = new Date().toISOString();
     const verifiedBy = input.reviewStatus === 'pending' ? null : input.verifiedBy;
     const verifiedAt = input.reviewStatus === 'pending' ? null : now;
+    const nextTier =
+      input.reviewStatus === 'approved'
+        ? 'EHS_HUMAN_VERIFIED'
+        : input.reviewStatus === 'pending'
+          ? 'AI_EXTRACTED_PENDING'
+          : existing.verification_tier || 'MOJ_TEXT_MATCHED';
 
     await this.db
       .prepare(
@@ -645,8 +703,9 @@ export class D1RegulationRepository implements RegulationDataStore {
              review_note = ?9,
              verified_by = ?10,
              verified_at = ?11,
-             updated_at = ?12
-         WHERE id = ?13`
+             updated_at = ?12,
+             verification_tier = ?13
+         WHERE id = ?14`
       )
       .bind(
         input.requirementItem ?? existing.requirement_item,
@@ -661,6 +720,7 @@ export class D1RegulationRepository implements RegulationDataStore {
         verifiedBy,
         verifiedAt,
         now,
+        nextTier,
         id
       )
       .run();

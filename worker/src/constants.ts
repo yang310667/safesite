@@ -91,11 +91,25 @@ export const PRIORITY_TOPICS = [
   },
 ] as const;
 
+export const VERIFICATION_TIER_LABELS: Record<string, string> = {
+  MOJ_TEXT_MATCHED: '官方法規原文比對通過',
+  AI_EXTRACTED_PENDING: 'AI 自動抽取，待確認',
+  EHS_HUMAN_VERIFIED: '工安專業人員人工審核通過',
+};
+
+export const ARTICLE_STATUS_LABELS: Record<string, string> = {
+  active: '現行有效',
+  pending: '尚未生效',
+  repealed: '已刪除／廢止',
+  historical: '歷史版本',
+  unknown: '待確認',
+};
+
 export const OPERATOR_LABELS: Record<string, string> = {
   '>=': '以上（≥）',
-  '<=': '以下／不得大於（≤）',
+  '<=': '以下／以內／不得大於（≤）',
   '>': '超過（>）',
-  '<': '未滿／小於（<）',
+  '<': '小於／未滿（<）',
   '=': '應為（=）',
   RANGE: '範圍',
   REQUIREMENT: '法定必要規定',

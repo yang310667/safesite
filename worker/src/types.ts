@@ -4,6 +4,92 @@ export type EffectiveStatus =
   | 'ABOLISHED'
   | 'PENDING_CONFIRMATION';
 
+/**
+ * Canonical 5-state per-article lifecycle status (Day 5 Phase 1)
+ */
+export type ArticleStatus = 'active' | 'pending' | 'repealed' | 'historical' | 'unknown';
+
+/**
+ * Honest 3-tier verification classification (Day 5 Phase 1):
+ * - MOJ_TEXT_MATCHED:     官方法規原文比對通過（系統／匯入核對，不等同工安專業人員人工審核）
+ * - AI_EXTRACTED_PENDING: AI 自動抽取，待確認
+ * - EHS_HUMAN_VERIFIED:   工安專業人員人工審核通過
+ */
+export type VerificationTier =
+  | 'MOJ_TEXT_MATCHED'
+  | 'AI_EXTRACTED_PENDING'
+  | 'EHS_HUMAN_VERIFIED';
+
+export type QueryIntentType =
+  | 'SINGLE_NUMERIC'
+  | 'MULTI_REQUIREMENT'
+  | 'RAW_ARTICLE'
+  | 'FIELD_SCENARIO'
+  | 'CONTRACTOR_LIABILITY'
+  | 'COMPLIANCE_DOUBT';
+
+export function normalizeArticleStatus(
+  articleStatus?: string | null,
+  legacyEffectiveStatus?: string | null
+): ArticleStatus {
+  if (
+    articleStatus === 'active' ||
+    articleStatus === 'pending' ||
+    articleStatus === 'repealed' ||
+    articleStatus === 'historical' ||
+    articleStatus === 'unknown'
+  ) {
+    return articleStatus;
+  }
+  if (legacyEffectiveStatus === 'EFFECTIVE') return 'active';
+  if (legacyEffectiveStatus === 'NOT_YET_EFFECTIVE') return 'pending';
+  if (legacyEffectiveStatus === 'ABOLISHED') return 'repealed';
+  return 'unknown';
+}
+
+export function isArticleCurrentlyActive(
+  article: {
+    article_status?: string | null;
+    effective_status?: string | null;
+    article_effective_date?: string | null;
+  },
+  todayIso = new Date().toISOString().slice(0, 10)
+): boolean {
+  const st = normalizeArticleStatus(article.article_status, article.effective_status);
+  if (st !== 'active') return false;
+  if (article.article_effective_date && article.article_effective_date > todayIso) {
+    return false;
+  }
+  return true;
+}
+
+export function deriveVerificationTier(req: {
+  verification_tier?: string | null;
+  extracted_by?: string | null;
+  review_status?: string | null;
+  verified_by?: string | null;
+}): VerificationTier {
+  if (
+    req.verification_tier === 'MOJ_TEXT_MATCHED' ||
+    req.verification_tier === 'AI_EXTRACTED_PENDING' ||
+    req.verification_tier === 'EHS_HUMAN_VERIFIED'
+  ) {
+    return req.verification_tier;
+  }
+  const norm = normalizeReviewStatus(req.review_status || 'pending');
+  if (req.extracted_by === 'AI_EXTRACTED' || norm === 'pending') {
+    return 'AI_EXTRACTED_PENDING';
+  }
+  if (
+    norm === 'approved' &&
+    req.verified_by &&
+    req.verified_by !== 'MOJ-XML-VERIFIED'
+  ) {
+    return 'EHS_HUMAN_VERIFIED';
+  }
+  return 'MOJ_TEXT_MATCHED';
+}
+
 export type ReviewStatus =
   | 'pending'
   | 'approved'
@@ -83,6 +169,9 @@ export interface RegulationArticleRecord {
   topic_tags: string;
   official_url: string;
   effective_status: EffectiveStatus;
+  article_status?: ArticleStatus;
+  article_effective_date?: string | null;
+  article_effective_note?: string;
 }
 
 export interface SafetyRequirementRecord {
@@ -106,6 +195,7 @@ export interface SafetyRequirementRecord {
   verbatim_excerpt: string;
   keywords: string;
   review_status: ReviewStatus;
+  verification_tier?: VerificationTier;
   extracted_by?: string;
   regulation_version?: string;
   verified_by: string | null;
@@ -223,6 +313,8 @@ export interface KeyRequirementCard {
   verbatimExcerpt: string;
   officialUrl: string;
   reviewStatus: ReviewStatus;
+  verificationTier: VerificationTier;
+  verificationTierLabel: string;
   sourceType: string;
 }
 
@@ -236,6 +328,9 @@ export interface RegulationCitation {
   officialUrl: string;
   modifiedDate: string | null;
   effectiveDate: string | null;
+  articleEffectiveDate: string | null;
+  articleEffectiveNote?: string;
+  articleStatus: ArticleStatus;
   effectiveStatus: EffectiveStatus;
   sourceType: string;
 }
@@ -291,6 +386,7 @@ export interface RegulationQueryResponse {
   responseTime: number;
   tokenUsage?: TokenUsageInfo;
   ragLayers?: {
+    intentType: QueryIntentType;
     detectedTopic: string;
     workType: string | null;
     equipmentName: string | null;
