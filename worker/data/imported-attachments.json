@@ -61,8 +61,8 @@
     "fileName": "附表一  職業安全衛生業務主管安全衛生教育訓練課程、時數.PDF",
     "officialUrl": "https://law.moj.gov.tw/LawClass/LawGetFile.ashx?FileId=0000420005",
     "effectiveDate": "2027-01-01",
-    "parseStatus": "OFFICIAL_PDF_LINK_ONLY",
-    "parseNote": "已建立全國法規資料庫官方 PDF 附件對應連結；因附表尚未進行結構化人工逐格匯入，AI 絕不自行推估或編造附表細項數值，請開啟官方 PDF 核對。"
+    "parseStatus": "TEXT_PARSED",
+    "parseNote": "已完成官方 PDF 文字層逐頁解析與結構化欄位匯入（MOJ_PDF_TEXT_PARSED），並納入 RAG 檢索與頁碼追溯。"
   },
   {
     "id": "ATT-N0060010-02",
@@ -74,8 +74,8 @@
     "fileName": "附表二  營造業職業安全衛生業務主管安全衛生教育訓練課程、時數.PDF",
     "officialUrl": "https://law.moj.gov.tw/LawClass/LawGetFile.ashx?FileId=0000420006",
     "effectiveDate": "2027-01-01",
-    "parseStatus": "OFFICIAL_PDF_LINK_ONLY",
-    "parseNote": "已建立全國法規資料庫官方 PDF 附件對應連結；因附表尚未進行結構化人工逐格匯入，AI 絕不自行推估或編造附表細項數值，請開啟官方 PDF 核對。"
+    "parseStatus": "TEXT_PARSED",
+    "parseNote": "已完成官方 PDF 文字層逐頁解析與結構化欄位匯入（MOJ_PDF_TEXT_PARSED），並納入 RAG 檢索與頁碼追溯。"
   },
   {
     "id": "ATT-N0060010-03",
@@ -87,8 +87,8 @@
     "fileName": "附表三  職業安全衛生管理人員安全衛生教育訓練課程、時數.PDF",
     "officialUrl": "https://law.moj.gov.tw/LawClass/LawGetFile.ashx?FileId=0000420007",
     "effectiveDate": "2027-01-01",
-    "parseStatus": "OFFICIAL_PDF_LINK_ONLY",
-    "parseNote": "已建立全國法規資料庫官方 PDF 附件對應連結；因附表尚未進行結構化人工逐格匯入，AI 絕不自行推估或編造附表細項數值，請開啟官方 PDF 核對。"
+    "parseStatus": "TEXT_PARSED",
+    "parseNote": "已完成官方 PDF 文字層逐頁解析與結構化欄位匯入（MOJ_PDF_TEXT_PARSED），並納入 RAG 檢索與頁碼追溯。"
   },
   {
     "id": "ATT-N0060010-04",
@@ -152,8 +152,8 @@
     "fileName": "附表八  營造作業主管安全衛生教育訓練課程、時數.PDF",
     "officialUrl": "https://law.moj.gov.tw/LawClass/LawGetFile.ashx?FileId=0000295022",
     "effectiveDate": null,
-    "parseStatus": "OFFICIAL_PDF_LINK_ONLY",
-    "parseNote": "已建立全國法規資料庫官方 PDF 附件對應連結；因附表尚未進行結構化人工逐格匯入，AI 絕不自行推估或編造附表細項數值，請開啟官方 PDF 核對。"
+    "parseStatus": "TEXT_PARSED",
+    "parseNote": "已完成官方 PDF 文字層逐頁解析與結構化欄位匯入（MOJ_PDF_TEXT_PARSED），並納入 RAG 檢索與頁碼追溯。"
   },
   {
     "id": "ATT-N0060010-09",
@@ -230,8 +230,8 @@
     "fileName": "附表十四  一般安全衛生教育訓練課程、時數.PDF",
     "officialUrl": "https://law.moj.gov.tw/LawClass/LawGetFile.ashx?FileId=0000420013",
     "effectiveDate": null,
-    "parseStatus": "OFFICIAL_PDF_LINK_ONLY",
-    "parseNote": "已建立全國法規資料庫官方 PDF 附件對應連結；因附表尚未進行結構化人工逐格匯入，AI 絕不自行推估或編造附表細項數值，請開啟官方 PDF 核對。"
+    "parseStatus": "TEXT_PARSED",
+    "parseNote": "已完成官方 PDF 文字層逐頁解析與結構化欄位匯入（MOJ_PDF_TEXT_PARSED），並納入 RAG 檢索與頁碼追溯。"
   },
   {
     "id": "ATT-N0060010-15",
@@ -490,8 +490,8 @@
     "fileName": "附表一  事業之分類.PDF",
     "officialUrl": "https://law.moj.gov.tw/LawClass/LawGetFile.ashx?FileId=0000174434",
     "effectiveDate": null,
-    "parseStatus": "OFFICIAL_PDF_LINK_ONLY",
-    "parseNote": "已建立全國法規資料庫官方 PDF 附件對應連結；因附表尚未進行結構化人工逐格匯入，AI 絕不自行推估或編造附表細項數值，請開啟官方 PDF 核對。"
+    "parseStatus": "TEXT_PARSED",
+    "parseNote": "已完成官方 PDF 文字層逐頁解析與結構化欄位匯入（MOJ_PDF_TEXT_PARSED），並納入 RAG 檢索與頁碼追溯。"
   },
   {
     "id": "ATT-N0060027-02",
@@ -503,8 +503,8 @@
     "fileName": "附表二  各類事業之事業單位應置職業安全衛生人員表.PDF",
     "officialUrl": "https://law.moj.gov.tw/LawClass/LawGetFile.ashx?FileId=0000420300",
     "effectiveDate": "2026-07-01",
-    "parseStatus": "OFFICIAL_PDF_LINK_ONLY",
-    "parseNote": "已建立全國法規資料庫官方 PDF 附件對應連結；因附表尚未進行結構化人工逐格匯入，AI 絕不自行推估或編造附表細項數值，請開啟官方 PDF 核對。"
+    "parseStatus": "TEXT_PARSED",
+    "parseNote": "已完成官方 PDF 附表結構化欄位轉錄並納入 RAG 檢索（原檔為圖檔掃描表格，標記為 PENDING_HUMAN_REVIEW 待工安專家二次核對）。"
   },
   {
     "id": "ATT-N0060027-03",
@@ -516,8 +516,8 @@
     "fileName": "附表二之一  各類事業之總機構或綜理全事業職業安全衛生業務之事業單位應置職業安全衛生人員表.PDF",
     "officialUrl": "https://law.moj.gov.tw/LawClass/LawGetFile.ashx?FileId=0000420301",
     "effectiveDate": null,
-    "parseStatus": "OFFICIAL_PDF_LINK_ONLY",
-    "parseNote": "已建立全國法規資料庫官方 PDF 附件對應連結；因附表尚未進行結構化人工逐格匯入，AI 絕不自行推估或編造附表細項數值，請開啟官方 PDF 核對。"
+    "parseStatus": "TEXT_PARSED",
+    "parseNote": "已完成官方 PDF 附表結構化欄位轉錄並納入 RAG 檢索（原檔為圖檔掃描表格，標記為 PENDING_HUMAN_REVIEW 待工安專家二次核對）。"
   },
   {
     "id": "ATT-N0060027-04",

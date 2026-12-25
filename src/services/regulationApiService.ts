@@ -25,7 +25,58 @@ export type QueryFeedbackType =
   | 'SUSPECTED_ERROR'
   | 'MISSING_CONDITION';
 
-export type QueryMode = 'current' | 'upcoming' | 'compare';
+export type QueryMode = 'current' | 'upcoming' | 'compare' | 'as_of_date';
+
+export interface CrossLawReferenceCheck {
+  sourceArticleId: string;
+  referencedArticleId: string;
+  referencedLabel: string;
+  effectiveDate: string | null;
+  statusAtAsOfDate: 'active' | 'pending' | 'repealed' | 'unknown';
+  warning: string;
+  officialUrl: string;
+}
+
+export interface ArticleComparisonDiff {
+  articleId: string;
+  pcode: string;
+  regulationName: string;
+  articleNo: string;
+  effectiveDate: string | null;
+  priorVersionStatus: 'NEW_ARTICLE_NO_PRIOR' | 'OFFICIAL_PRIOR_AVAILABLE' | 'PRIOR_UNAVAILABLE_PENDING_ARCHIVE';
+  priorVersionLabel: string;
+  newVersionLabel: string;
+  comparable: boolean;
+  notice: string;
+  lines: ReformDiffLine[];
+  counts: {
+    added: number;
+    removed: number;
+    modified: number;
+    unchanged: number;
+  };
+  officialPriorUrl?: string;
+  officialNewUrl: string;
+}
+
+export interface ScheduleEntryItem {
+  id: string;
+  pcode: string;
+  regulationName: string;
+  articleNo: string;
+  scheduleNo: string;
+  scheduleTitle: string;
+  targetRole: string;
+  metricItem: string;
+  valueText: string;
+  applicableConditions: string;
+  exceptionsNotes: string;
+  effectiveVersion: string;
+  effectiveDate: string | null;
+  officialPdfUrl: string;
+  sourcePage: number;
+  reviewStatus: 'MOJ_PDF_TEXT_PARSED' | 'PENDING_HUMAN_REVIEW' | 'EHS_HUMAN_VERIFIED';
+}
 
 export interface RegulationAttachmentItem {
   id: string;
@@ -175,6 +226,9 @@ export interface RegulationQueryResponse {
   safetyNotes: string[];
   citations: RegulationCitation[];
   attachments?: RegulationAttachmentItem[];
+  scheduleEntries?: ScheduleEntryItem[];
+  crossLawChecks?: CrossLawReferenceCheck[];
+  comparisonDiff?: ArticleComparisonDiff | null;
   highlights?: RegulationHighlight[];
   clarificationOptions: ClarificationOption[];
   verificationStatus: string;

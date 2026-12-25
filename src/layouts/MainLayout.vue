@@ -86,9 +86,9 @@
       </q-scroll-area>
 
       <div class="ss-sidebar-footer q-pa-md">
-        <div class="text-caption ss-footer-title">SafeSite Day 5（官方法規 RAG）</div>
+        <div class="text-caption ss-footer-title">SafeSite Day 7（官方法規 RAG）</div>
         <div class="text-caption ss-footer-sub" style="font-size: 11px">
-          Cloudflare D1 ＋ 本地持久化 Schema v2
+          {{ kbFooterSummary }}
         </div>
       </div>
     </q-drawer>
@@ -297,6 +297,7 @@ import { HEADER_SWITCHABLE_ROLES, ROLE_LABELS } from '@/constants/safety';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { useDashboardMetrics } from '@/composables/useDashboardMetrics';
+import { regulationApiService } from '@/services/regulationApiService';
 
 const $q = useQuasar();
 const route = useRoute();
@@ -308,6 +309,7 @@ const metrics = useDashboardMetrics();
 const leftDrawerOpen = ref(true);
 const clockDate = ref('');
 const clockTime = ref('');
+const kbFooterSummary = ref('Cloudflare D1 官方法規庫 ＋ Schema v2');
 let clockTimer: ReturnType<typeof setInterval> | null = null;
 
 function updateClock() {
@@ -328,6 +330,19 @@ onMounted(() => {
   if (!store.initialized) {
     void store.hydrate();
   }
+  void regulationApiService
+    .getKbOverview()
+    .then((ov) => {
+      const fullCount = ov.regulations.filter((r) => r.sourceType !== 'SUPPLEMENTAL_2027_ONLY').length;
+      const partCount = ov.regulations.length - fullCount;
+      kbFooterSummary.value =
+        partCount > 0
+          ? `D1 收錄 ${fullCount} 部全文＋${partCount} 部補充（${ov.totalArticles} 條）`
+          : `D1 收錄 ${fullCount} 部官方法規（${ov.totalArticles} 條）`;
+    })
+    .catch(() => {
+      // Keep non-blocking default footer text when offline
+    });
 });
 
 onBeforeUnmount(() => {

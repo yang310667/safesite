@@ -25,4 +25,16 @@ app.use(Quasar, {
   },
 });
 
+// Recover automatically if GitHub Pages deploy invalidated an old lazy-loaded route chunk
+router.onError((err) => {
+  const msg = String(err?.message || '');
+  if (/Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg)) {
+    const key = 'safesite_chunk_reload_once';
+    if (!sessionStorage.getItem(key)) {
+      sessionStorage.setItem(key, '1');
+      window.location.reload();
+    }
+  }
+});
+
 app.mount('#app');

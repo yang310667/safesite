@@ -12,6 +12,7 @@ import type {
   RegulationUpdateDiffRecord,
   RegulationVersionRecord,
   SafetyRequirementRecord,
+  ScheduleEntryRecord,
 } from '../types';
 
 export interface KbOverviewRegulationItem {
@@ -167,10 +168,12 @@ export interface RegulationDataStore {
   ): Promise<boolean>;
   listRecentQueryLogs?(limit?: number): Promise<QueryLogRecord[]>;
   purgeExpiredQueryLogs?(): Promise<number>;
-  // Day 6 Attachments, Prior Versions & Reform Hub
+  // Day 6 & Day 7 Attachments, Prior Versions, Structured Schedules & Reform Hub
   listAttachments?(params?: { pcode?: string; articleNo?: string }): Promise<RegulationAttachmentRecord[]>;
   listReforms?(params?: { year?: number; topic?: string; q?: string }): Promise<RegulationReformRecord[]>;
   getPriorVersionForArticle?(articleId: string, asOfDate: string): Promise<ArticlePriorVersionRecord | null>;
+  getLatestPriorVersionForArticle?(articleId: string): Promise<ArticlePriorVersionRecord | null>;
+  listScheduleEntries?(params?: { pcode?: string; articleId?: string; q?: string }): Promise<ScheduleEntryRecord[]>;
 }
 
 export class D1RegulationRepository implements RegulationDataStore {
@@ -1075,5 +1078,48 @@ export class D1RegulationRepository implements RegulationDataStore {
       .bind(articleId, asOfDate)
       .first<ArticlePriorVersionRecord>();
     return row ?? null;
+  }
+
+  async getLatestPriorVersionForArticle(articleId: string): Promise<ArticlePriorVersionRecord | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT * FROM regulation_article_prior_versions
+         WHERE article_id = ?1
+         ORDER BY effective_from DESC, created_at DESC LIMIT 1`
+      )
+      .bind(articleId)
+      .first<ArticlePriorVersionRecord>();
+    return row ?? null;
+  }
+
+  async listScheduleEntries(params?: {
+    pcode?: string;
+    articleId?: string;
+    q?: string;
+  }): Promise<ScheduleEntryRecord[]> {
+    const conditions: string[] = [];
+    const bindings: string[] = [];
+    let idx = 1;
+    if (params?.pcode) {
+      conditions.push(`pcode = ?${idx++}`);
+      bindings.push(params.pcode);
+    }
+    if (params?.articleId) {
+      conditions.push(`article_id = ?${idx++}`);
+      bindings.push(params.articleId);
+    }
+    if (params?.q) {
+      conditions.push(
+        `(schedule_no LIKE ?${idx} OR schedule_title LIKE ?${idx} OR target_role LIKE ?${idx} OR metric_item LIKE ?${idx} OR applicable_conditions LIKE ?${idx})`
+      );
+      bindings.push(`%${params.q}%`);
+      idx += 1;
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const res = await this.db
+      .prepare(`SELECT * FROM regulation_schedule_entries ${where} ORDER BY pcode ASC, id ASC`)
+      .bind(...bindings)
+      .all<ScheduleEntryRecord>();
+    return res.results ?? [];
   }
 }

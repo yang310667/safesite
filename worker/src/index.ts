@@ -290,6 +290,47 @@ export default {
         );
       }
 
+      // 4b-2. GET /api/kb/schedules?pcode=...&articleId=...
+      if (request.method === 'GET' && pathname === '/api/kb/schedules') {
+        const pcode = (url.searchParams.get('pcode') || '').trim() || undefined;
+        const articleId = (url.searchParams.get('articleId') || '').trim() || undefined;
+        const q = (url.searchParams.get('q') || '').trim() || undefined;
+        const list = await repo.listScheduleEntries({ pcode, articleId, q });
+        return jsonResponse(
+          {
+            total: list.length,
+            parsedVerifiedCount: list.filter((s) => s.review_status === 'MOJ_PDF_TEXT_PARSED').length,
+            pendingReviewCount: list.filter((s) => s.review_status === 'PENDING_HUMAN_REVIEW').length,
+            humanVerifiedCount: list.filter((s) => s.review_status === 'EHS_HUMAN_VERIFIED').length,
+            schedules: list.map((s) => ({
+              id: s.id,
+              attachmentId: s.attachment_id,
+              pcode: s.pcode,
+              regulationName: s.regulation_name,
+              articleNo: s.article_no,
+              articleId: s.article_id,
+              scheduleNo: s.schedule_no,
+              scheduleTitle: s.schedule_title,
+              targetRole: s.target_role,
+              category: s.category,
+              metricItem: s.metric_item,
+              operator: s.operator,
+              valueText: s.value_text,
+              unit: s.unit,
+              applicableConditions: s.applicable_conditions,
+              exceptionsNotes: s.exceptions_notes,
+              effectiveVersion: s.effective_version,
+              effectiveDate: s.effective_date,
+              officialPdfUrl: s.official_pdf_url,
+              sourcePage: s.source_page,
+              reviewStatus: s.review_status,
+            })),
+          },
+          200,
+          corsHeaders
+        );
+      }
+
       // 4c. GET /api/reforms?year=2027&asOfDate=...&topic=...&q=...
       //     Extensible Reform Hub directly backed by D1 regulations, articles & attachments (zero duplication!)
       if (request.method === 'GET' && pathname === '/api/reforms') {
@@ -343,9 +384,12 @@ export default {
               }
             }
 
-            const combinedNewText = artList
-              .map((a) => `【${a.articleNo}】\n${a.fullText}`)
-              .join('\n\n');
+            const combinedNewText =
+              artList.length === 1
+                ? artList[0].fullText
+                : r.id === 'REF-2027-HIGH-HAZARD-CHEM' && artList.length > 0
+                  ? artList[0].fullText
+                  : artList.map((a) => `【${a.articleNo}】\n${a.fullText}`).join('\n\n');
             const diff = computeOfficialTextDiff({
               priorVersionStatus: r.prior_version_status,
               priorText: r.prior_text,
@@ -633,7 +677,10 @@ export default {
         const queryStr = typeof body.query === 'string' ? body.query : '';
         const asOfDate = typeof body.asOfDate === 'string' ? body.asOfDate : undefined;
         const queryMode =
-          body.queryMode === 'upcoming' || body.queryMode === 'compare' || body.queryMode === 'current'
+          body.queryMode === 'upcoming' ||
+          body.queryMode === 'compare' ||
+          body.queryMode === 'current' ||
+          body.queryMode === 'as_of_date'
             ? body.queryMode
             : undefined;
         const result = await executeRegulationQuery(queryStr, repo, env, fetch, {

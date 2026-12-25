@@ -52,3 +52,27 @@
 - [x] 本機與遠端 D1 Migration `0010` 套用成功（72 queries, 222 rows written），並部署 Cloudflare Worker（Version `bf0f8cb4-a697-4f03-be13-486fbbd354e9`）
 - [x] 正式環境 API 實測通過：驗證 `2026-12-31` → `2027-01-01` → `2027-07-01` 動態狀態切換、`N0060009-21-3` 於 `2026-12-31` 正確隔離而在 `2027-01-01` 啟用完整 OpenAI `gpt-4o-mini` 回答、`N0060010` 33 件官方 PDF 附表回傳無誤
 - [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
+## Day 7：法規精準化、官方歷史版本、附表結構化與跨法規時效驗證
+- [x] **P0 官方歷史法規版本與獨立附表生效日**（`worker/scripts/import-day7-history-and-schedules.mjs` + Migration `0011`）：
+  - 直接自全國法規資料庫歷史版本頁（`law.moj.gov.tw/LawClass/LawOldVer.aspx`）逐字匯入 6 筆官方歷史原文並計算 SHA-256 `content_hash`：《職業安全衛生設施規則》第 57、116、185-1 條（2024-08-01 現行有效版）及《職業安全衛生教育訓練規則》第 3、4、5 條（2025-09-04 版）。
+  - 落實「條文與附表獨立施行日控管」：將 `N0060010` 第 3、4、5 條本文正名為現行有效（`active`），其所屬 2027 修正版「附表一／二／三」獨立標記 `2027-01-01` 施行。
+  - 更新 `REF-2027-LOTO-PLAN`（第 57 條）、`REF-2027-VEHICLE-FORKLIFT`（第 116 條）、`REF-2027-HIGH-HAZARD-CHEM`（第 185-1 條）為 `OFFICIAL_PRIOR_AVAILABLE`，提供真實官方新舊逐段差異比較（絕不由 AI 捏造）。
+- [x] **P0 RAG 時間效力（4 模式）與跨法規引用驗證**（`worker/src/services/scheduleAndCrossLawService.ts`）：
+  - 完整支援 `current`（現行法規）、`upcoming`（預告新制）、`compare`（新舊法規比較）、`as_of_date`（指定日期查詢）四種模式，預設 `Asia/Taipei` 當日。
+  - 新增 `verifyCrossLawReferences()`：自動檢核檢索條文中引用他法條文之基準日效力（例如查詢《教育訓練規則》第 17 條時，自動偵測其引用之《營造安全衛生設施標準》第 11-2 條自 `2027-07-01` 始施行，並於 2026-12-26 主動發出跨法規時效警示）。
+- [x] **P1 官方 PDF 附表結構化知識庫（`regulation_schedule_entries` + `GET /api/kb/schedules`）**：
+  - 針對 8 份優先官方 PDF 附表（`N0060010` 附表一／二／三／八／十四；`N0060027` 附表一／二／二之一）建立 **20 筆保留欄列關係、原始頁碼、適用條件與備註之結構化條目**並納入時間感知 RAG 檢索；文字層 PDF 標註 `MOJ_PDF_TEXT_PARSED`（16 筆），掃描圖表 PDF（`N0060027` 附表二／二之一）誠實標註 `PENDING_HUMAN_REVIEW`（4 筆）待工安專家二次核對。
+- [x] **P1 現場快速閱讀版面與智慧標記強化**：
+  - 回答頁重整為 6 區塊架構（直接答案置頂 → 新舊比對／重要數值卡片 → 適用條件與跨法規警示 → 現場注意事項 → 法規依據與官方附表 → 完整原文預設收合）。
+  - 升級 `semanticHighlighter.ts`，完整標記「留存紀錄或文件三年」「留存紀錄三年」「不得少於三小時」「應各增列三小時」「坡度不得超過三十度」等完整限制語句。
+- [x] **P2 UI／UX 改善與防空白頁保護**：
+  - 更新側邊欄版本資訊為 Day 7 並改由 `GET /api/kb/overview` 動態呈現收錄法規與條文數；`RegulationSearchPage.vue` 標題與下拉改為動態法規清單；`KnowledgeBaseBrowserTab.vue` 明確標註「全文收錄」與「部分補充收錄（2027 專區）」。
+  - 於 `index.html` 加入首屏載入保護畫面，並於 `src/main.ts` 加入 GitHub Pages 部署後 chunk 失效自動復原機制。
+
+## Day 7 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **11 份測試檔、127 / 127 項全數通過**（含 Day 7 12 道必測情境＋3 項加測 `tests/day7-precision-regression.spec.ts`、54 題基準集 100%、Day 1~6 全數零回歸）
+- [x] 已先執行遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0011`（49 queries, 129 rows written, 1.61 MB），並部署 Cloudflare Worker（Version `7d7ca621-31db-414f-bc13-2e5f054aac8c`）
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過

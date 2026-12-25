@@ -52,7 +52,14 @@
               :class="{ 'bg-teal-1': selectedPcode === reg.pcode }"
             >
               <td>
-                <div class="text-weight-bold text-grey-9">{{ reg.name }}</div>
+                <div class="row items-center q-gutter-xs">
+                  <span class="text-weight-bold text-grey-9">{{ reg.name }}</span>
+                  <q-badge
+                    outline
+                    :color="reg.sourceType === 'SUPPLEMENTAL_2027_ONLY' ? 'amber-9' : 'teal-8'"
+                    :label="reg.sourceType === 'SUPPLEMENTAL_2027_ONLY' ? '部分補充收錄（2027 專區）' : '全文收錄'"
+                  />
+                </div>
                 <div class="text-caption text-grey-6 ss-mono">
                   {{ reg.pcode }} · {{ reg.versionLabel }}
                 </div>

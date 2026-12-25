@@ -8,6 +8,7 @@ import type {
   RegulationRecord,
   RegulationReformRecord,
   SafetyRequirementRecord,
+  ScheduleEntryRecord,
 } from '../../worker/src/types';
 import type { RegulationDataStore } from '../../worker/src/repositories/regulationRepository';
 
@@ -242,6 +243,103 @@ export function createMemoryRegulationFixtures(options?: {
     }
   }
 
+  const histPath = path.resolve(process.cwd(), 'worker/data/imported-historical-versions.json');
+  const loadedHistorical: ArticlePriorVersionRecord[] = fs.existsSync(histPath)
+    ? (
+        JSON.parse(fs.readFileSync(histPath, 'utf-8')) as Array<{
+          id: string;
+          articleId: string;
+          pcode: string;
+          articleNo: string;
+          versionId: string;
+          versionLabel: string;
+          publishedDate: string | null;
+          effectiveFrom: string | null;
+          effectiveUntil: string | null;
+          fullText: string;
+          officialSourceUrl: string;
+          contentHash: string;
+          reviewStatus: string;
+          lifecycleStatus: string;
+          importedAt: string;
+        }>
+      ).map((h) => ({
+        id: h.id,
+        article_id: h.articleId,
+        pcode: h.pcode,
+        article_no: h.articleNo,
+        version_id: h.versionId,
+        version_label: h.versionLabel,
+        published_date: h.publishedDate,
+        effective_from: h.effectiveFrom,
+        effective_until: h.effectiveUntil,
+        full_text: h.fullText,
+        official_source_url: h.officialSourceUrl,
+        content_hash: h.contentHash,
+        review_status: h.reviewStatus,
+        lifecycle_status: h.lifecycleStatus,
+        imported_at: h.importedAt,
+      }))
+    : [];
+
+  const mergedPriorVersions: ArticlePriorVersionRecord[] = [
+    ...priorVersions,
+    ...loadedHistorical,
+  ];
+
+  const schedPath = path.resolve(process.cwd(), 'worker/data/imported-schedule-entries.json');
+  const scheduleEntries: ScheduleEntryRecord[] = fs.existsSync(schedPath)
+    ? (
+        JSON.parse(fs.readFileSync(schedPath, 'utf-8')) as Array<{
+          id: string;
+          attachmentId: string;
+          pcode: string;
+          regulationName: string;
+          articleNo: string;
+          articleId: string;
+          scheduleNo: string;
+          scheduleTitle: string;
+          targetRole: string;
+          category: string;
+          metricItem: string;
+          operator: string;
+          valueText: string;
+          unit: string;
+          numericValue: number | null;
+          applicableConditions: string;
+          exceptionsNotes: string;
+          effectiveVersion: string;
+          effectiveDate: string | null;
+          officialPdfUrl: string;
+          sourcePage: number;
+          reviewStatus: ScheduleEntryRecord['review_status'];
+        }>
+      ).map((s) => ({
+        id: s.id,
+        attachment_id: s.attachmentId,
+        pcode: s.pcode,
+        regulation_name: s.regulationName,
+        article_no: s.articleNo,
+        article_id: s.articleId,
+        schedule_no: s.scheduleNo,
+        schedule_title: s.scheduleTitle,
+        target_role: s.targetRole,
+        category: s.category,
+        metric_item: s.metricItem,
+        operator: s.operator,
+        value_text: s.valueText,
+        unit: s.unit,
+        numeric_value: s.numericValue,
+        applicable_conditions: s.applicableConditions,
+        exceptions_notes: s.exceptionsNotes,
+        effective_version: s.effectiveVersion,
+        effective_date: s.effectiveDate,
+        official_pdf_url: s.officialPdfUrl,
+        source_page: s.sourcePage,
+        review_status: s.reviewStatus,
+      }))
+    : [];
+
   const enrichedReqs = requirements.map((sr) => {
     const reg = regMap.get(sr.regulation_id);
     const art = articles.find((a) => a.id === sr.article_id);
@@ -312,13 +410,31 @@ export function createMemoryRegulationFixtures(options?: {
     },
     async getPriorVersionForArticle(articleId, asOfDate) {
       return (
-        priorVersions.find(
+        mergedPriorVersions.find(
           (p) =>
             p.article_id === articleId &&
             (!p.effective_from || p.effective_from <= asOfDate) &&
             (!p.effective_until || p.effective_until >= asOfDate)
         ) ?? null
       );
+    },
+    async getLatestPriorVersionForArticle(articleId) {
+      return mergedPriorVersions.find((p) => p.article_id === articleId) ?? null;
+    },
+    async listScheduleEntries(params) {
+      return scheduleEntries.filter((s) => {
+        if (params?.pcode && s.pcode !== params.pcode) return false;
+        if (params?.articleId && s.article_id !== params.articleId) return false;
+        if (
+          params?.q &&
+          !`${s.schedule_no} ${s.schedule_title} ${s.target_role} ${s.metric_item} ${s.applicable_conditions}`.includes(
+            params.q
+          )
+        ) {
+          return false;
+        }
+        return true;
+      });
     },
   };
 

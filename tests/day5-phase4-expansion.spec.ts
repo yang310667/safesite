@@ -52,13 +52,15 @@ describe('SafeSite Day 5 Phase 4 — Expanded 3 Regulations Dedicated Verificati
     expect(res.citations.every((c) => c.articleStatus === 'active')).toBe(true);
   });
 
-  it('P4-04: 擴充後三部新法規之已刪除條文與未生效條文皆受狀態保護', async () => {
+  it('P4-04: 擴充後三部新法規之已刪除條文與附表獨立施行日皆受狀態保護', async () => {
     const repealed細則 = await store.getArticleById('N0060002-5');
     expect(repealed細則?.article_status).toBe('repealed');
 
-    const pending訓練 = await store.getArticleById('N0060010-3');
-    expect(pending訓練?.article_status).toBe('pending');
-    expect(pending訓練?.article_effective_date).toBe('2027-01-01');
+    // Day 7: N0060010 第 3 條條文本身現行有效，所屬附表一獨立於 2027-01-01 施行
+    const active訓練 = await store.getArticleById('N0060010-3');
+    expect(active訓練?.article_status).toBe('active');
+    const atts = (await store.listAttachments?.({ pcode: 'N0060010', articleNo: '3' })) ?? [];
+    expect(atts.some((a) => a.effective_date === '2027-01-01')).toBe(true);
   });
 
   it('P5-01: 缺失巡檢相關法規查詢自動過濾敏感聯絡資訊並帶入安全情境關鍵詞', () => {

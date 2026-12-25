@@ -2,7 +2,7 @@
   <div class="ss-page ss-reg-page">
     <PageHeader
       title="工安法規快查與知識庫 (AI Safety Regulation Lookup)"
-      subtitle="依據台灣全國法規資料庫官方條文（營造安全衛生設施標準、職業安全衛生設施規則、職業安全衛生法）提供可追溯查證之施工安全規範快查"
+      :subtitle="dynamicHeaderSubtitle"
     >
       <template #actions>
         <q-chip
@@ -13,7 +13,7 @@
         >
           {{
             backendOnline
-              ? `Worker + D1 已連線 (${healthInfo?.regulationsCount ?? 3} 部法規)`
+              ? `Worker + D1 已連線 (${healthInfo?.regulationsCount ?? 0} 部法規)`
               : '後端未連線'
           }}
         </q-chip>
@@ -136,7 +136,18 @@
                 { label: '現行法規', value: 'current' },
                 { label: '預告新制', value: 'upcoming' },
                 { label: '新舊比較', value: 'compare' },
+                { label: '指定日期', value: 'as_of_date' },
               ]"
+            />
+            <q-input
+              v-if="queryTimeMode === 'as_of_date'"
+              v-model="customAsOfDate"
+              type="date"
+              dense
+              outlined
+              bg-color="white"
+              style="width: 148px"
+              aria-label="指定查詢基準日期"
             />
           </div>
         </div>
@@ -272,9 +283,82 @@
           <q-btn outline color="primary" icon="refresh" label="重新嘗試查詢" @click="runSearch" />
         </div>
 
-        <!-- STATE: ANSWERED (Structured Value Cards + Conditions + Collapsible Official Text) -->
+        <!-- STATE: ANSWERED (Day 7 Field-Ready 6-Section Presentation: Direct Answer -> Key Numbers -> Conditions/Cross-Law -> Diff -> Notes -> Collapsible Verbatim Text) -->
         <div v-else-if="queryResult?.status === 'answered'" class="q-gutter-md">
-          <!-- 1. Verified Key Numeric Requirement Cards (Never hide conditions!) -->
+          <!-- 1. Direct Answer Card (Always first for fast field comprehension!) -->
+          <div class="ss-card q-pa-md">
+            <div class="row items-center justify-between q-mb-sm q-col-gutter-xs">
+              <div class="col-auto row items-center q-gutter-sm">
+                <div class="ss-section-title">直接答案</div>
+                <q-badge
+                  outline
+                  :color="queryResult.answerMode === 'LLM_SYNTHESIZED' ? 'primary' : 'teal-8'"
+                  :label="
+                    queryResult.answerMode === 'LLM_SYNTHESIZED'
+                      ? 'LLM 整理＋後端驗證通過'
+                      : '系統規則檢索＋官方資料庫直出'
+                  "
+                />
+                <q-badge
+                  v-if="queryResult.asOfDate"
+                  outline
+                  color="grey-7"
+                  :label="`基準日 ${queryResult.asOfDate} (台北)`"
+                />
+              </div>
+              <div class="col-auto text-caption text-grey-6 ss-mono">
+                {{ queryResult.responseTime }} ms
+              </div>
+            </div>
+
+            <div class="text-body1 text-grey-10 ss-wrap-text" style="white-space: pre-line; line-height: 1.7">
+              {{ queryResult.answer }}
+            </div>
+
+            <!-- Cross-Law Temporal Reference Alerts (Day 7 P0) -->
+            <div
+              v-if="queryResult.crossLawChecks && queryResult.crossLawChecks.length > 0"
+              class="q-mt-md q-pa-sm q-px-md rounded-borders ss-exception-box"
+            >
+              <div class="text-caption text-weight-bold text-amber-10 q-mb-xs">
+                跨法規時效檢核警示（避免套用尚未生效之引用條件）
+              </div>
+              <div
+                v-for="chk in queryResult.crossLawChecks"
+                :key="`${chk.sourceArticleId}-${chk.referencedArticleId}`"
+                class="text-body2 text-grey-9 q-mb-xs ss-wrap-text"
+              >
+                {{ chk.warning }}
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Official Article New-vs-Prior Comparison (When compare mode or explicit version diff is returned) -->
+          <div v-if="queryResult.comparisonDiff" class="ss-card q-pa-md">
+            <div class="row items-center justify-between q-mb-sm q-col-gutter-xs">
+              <div class="col-auto row items-center q-gutter-xs">
+                <div class="ss-section-title">
+                  新舊條文官方比對（《{{ queryResult.comparisonDiff.regulationName }}》{{ queryResult.comparisonDiff.articleNo }}）
+                </div>
+              </div>
+              <div class="col-auto row items-center q-gutter-xs">
+                <q-badge v-if="queryResult.comparisonDiff.counts.added > 0" color="positive" :label="`新增 ${queryResult.comparisonDiff.counts.added}`" />
+                <q-badge v-if="queryResult.comparisonDiff.counts.modified > 0" color="warning" :label="`修正 ${queryResult.comparisonDiff.counts.modified}`" />
+                <q-badge v-if="queryResult.comparisonDiff.counts.removed > 0" color="negative" :label="`刪除 ${queryResult.comparisonDiff.counts.removed}`" />
+              </div>
+            </div>
+            <ReformDiffViewer
+              :prior-version-status="queryResult.comparisonDiff.priorVersionStatus"
+              :prior-version-label="queryResult.comparisonDiff.priorVersionLabel"
+              :diff="{
+                comparable: queryResult.comparisonDiff.comparable,
+                notice: queryResult.comparisonDiff.notice,
+                lines: queryResult.comparisonDiff.lines,
+              }"
+            />
+          </div>
+
+          <!-- 3. Verified Key Numeric Requirement Cards (Single card for 1 value, side-by-side for multiple) -->
           <div v-if="queryResult.keyRequirements.length > 0" class="row q-col-gutter-md">
             <div
               v-for="req in queryResult.keyRequirements"
@@ -285,7 +369,8 @@
                 <div class="row items-start justify-between q-col-gutter-sm q-mb-sm">
                   <div class="col">
                     <div class="text-caption text-grey-7">
-                      {{ req.workType }} · {{ req.equipmentType }}
+                      {{ req.workType || req.regulationName }}
+                      <span v-if="req.equipmentType"> · {{ req.equipmentType }}</span>
                     </div>
                     <div class="text-subtitle1 text-weight-bold text-grey-9">
                       {{ req.requirementItem }}
@@ -305,7 +390,7 @@
                     {{ req.formattedValue }}
                   </div>
                   <div class="text-caption text-grey-7 q-mt-xs">
-                    比較條件：{{ req.operatorLabel }} · 來源：《{{ req.regulationName }}》{{ req.articleNo }}
+                    來源：《{{ req.regulationName }}》{{ req.articleNo }}
                     <span v-if="req.paragraphRef">（{{ req.paragraphRef }}）</span>
                   </div>
                 </div>
@@ -352,33 +437,11 @@
             </div>
           </div>
 
-          <!-- 2. Concise Plain-Language Answer & Safety Notes -->
+          <!-- 4. Site Safety Notes, Legal Citations, Official PDF Schedules & Collapsible Full Text -->
           <div class="ss-card q-pa-md">
-            <div class="row items-center justify-between q-mb-sm q-col-gutter-xs">
-              <div class="col-auto row items-center q-gutter-sm">
-                <div class="ss-section-title">法規重點摘要與注意事項</div>
-                <q-badge
-                  outline
-                  :color="queryResult.answerMode === 'LLM_SYNTHESIZED' ? 'primary' : 'teal-8'"
-                  :label="
-                    queryResult.answerMode === 'LLM_SYNTHESIZED'
-                      ? 'LLM 整理＋後端條文驗證通過'
-                      : '系統規則檢索＋人工驗證資料庫直出'
-                  "
-                />
-              </div>
-              <div class="col-auto text-caption text-grey-6 ss-mono">
-                回應 {{ queryResult.responseTime }} ms
-              </div>
-            </div>
-
-            <div class="text-body2 text-grey-9 q-mb-sm ss-wrap-text" style="white-space: pre-line; line-height: 1.65">
-              {{ queryResult.answer }}
-            </div>
-
             <!-- Quick Citation Jump Pills -->
             <div v-if="queryResult.citations.length > 0" class="row items-center q-gutter-xs q-mb-md">
-              <span class="text-caption text-grey-7">法規依據快速定位：</span>
+              <span class="text-caption text-weight-bold text-grey-8">法規依據與快速定位：</span>
               <q-chip
                 v-for="cit in queryResult.citations"
                 :key="`jump-${cit.articleId}`"
@@ -393,13 +456,13 @@
               />
             </div>
 
-            <!-- Official MOJ PDF Attachments when cited articles reference tables -->
+            <!-- Official MOJ PDF Attachments -->
             <div
               v-if="queryResult.attachments && queryResult.attachments.length > 0"
               class="q-pa-sm q-px-md rounded-borders bg-amber-1 q-mb-md"
             >
               <div class="text-caption text-weight-bold text-amber-10 q-mb-xs">
-                相關官方附表 PDF（未逐格解析，請開啟官方檔案核對詳細時數與配置）
+                相關官方附表 PDF（已解析項目同步呈現於上方數值卡片，未解析細項請開啟官方原檔核對）
               </div>
               <div class="row q-gutter-xs">
                 <q-btn
@@ -410,7 +473,7 @@
                   size="sm"
                   color="primary"
                   icon="picture_as_pdf"
-                  :label="att.title"
+                  :label="`${att.title}${att.parseStatus === 'TEXT_PARSED' ? '（已結構化）' : '（僅官方 PDF）'}`"
                   :href="att.officialUrl"
                   target="_blank"
                 />
@@ -418,7 +481,7 @@
             </div>
 
             <div v-if="queryResult.safetyNotes.length > 0" class="q-pa-sm q-px-md rounded-borders bg-grey-1 q-mb-md">
-              <div class="text-caption text-weight-bold text-grey-8 q-mb-xs">現場安全注意事項</div>
+              <div class="text-caption text-weight-bold text-grey-8 q-mb-xs">現場注意事項（區分法定義務與實務建議）</div>
               <ul class="q-my-none q-pl-md text-body2 text-grey-8">
                 <li v-for="note in queryResult.safetyNotes" :key="note" class="q-mb-xs">{{ note }}</li>
               </ul>
@@ -721,6 +784,7 @@ import HighlightedLegalText from '@/components/regulations/HighlightedLegalText.
 import KnowledgeBaseBrowserTab from '@/components/regulations/KnowledgeBaseBrowserTab.vue';
 import RegulationGovernanceTab from '@/components/regulations/RegulationGovernanceTab.vue';
 import NewReforms2027Tab from '@/components/regulations/NewReforms2027Tab.vue';
+import ReformDiffViewer from '@/components/regulations/ReformDiffViewer.vue';
 
 const $q = useQuasar();
 const route = useRoute();
@@ -730,6 +794,7 @@ const kbTargetArticleId = ref<string | null>(null);
 const topicsExpanded = ref(true);
 const queryTimeMode = ref<QueryMode>('current');
 const queryAsOfDate = ref<string | undefined>(undefined);
+const customAsOfDate = ref<string>('2027-01-01');
 
 function tierBadgeColor(tier?: string): string {
   if (tier === 'EHS_HUMAN_VERIFIED') return 'positive';
@@ -786,9 +851,9 @@ function initExpandedForCitations(res: RegulationQueryResponse | null) {
   });
   focusedArticleId.value = null;
   if (!res?.citations?.length) return;
-  // Default: expand primary most-relevant article so smart highlights are immediately visible
-  res.citations.forEach((cit, idx) => {
-    expandedArticles[cit.articleId] = idx === 0;
+  // Day 7 Section 5: Collapse full legal text by default; click any citation pill to expand & locate highlights!
+  res.citations.forEach((cit) => {
+    expandedArticles[cit.articleId] = false;
   });
 }
 
@@ -830,15 +895,35 @@ const fallbackTopics: RegulationCategoryItem[] = [
 
 const displayTopics = computed(() => (categories.value.length > 0 ? categories.value : fallbackTopics));
 
-const pcodeOptions = [
-  { label: '全部六部收錄法規', value: '' },
-  { label: '營造安全衛生設施標準 (N0060014)', value: 'N0060014' },
-  { label: '職業安全衛生設施規則 (N0060009)', value: 'N0060009' },
-  { label: '職業安全衛生法 (N0060001)', value: 'N0060001' },
-  { label: '職業安全衛生法施行細則 (N0060002)', value: 'N0060002' },
-  { label: '職業安全衛生管理辦法 (N0060027)', value: 'N0060027' },
-  { label: '職業安全衛生教育訓練規則 (N0060010)', value: 'N0060010' },
-];
+const dynamicHeaderSubtitle = computed(() => {
+  if (healthInfo.value?.regulations?.length) {
+    const names = healthInfo.value.regulations.map((r) => r.name).join('、');
+    return `依據台灣全國法規資料庫收錄之 ${healthInfo.value.regulations.length} 部官方法規（${names}）提供可追溯查證之施工安全規範快查`;
+  }
+  return '依據台灣全國法規資料庫官方條文與附表，提供具時間效力檢核與可追溯來源之施工安全規範快查';
+});
+
+const pcodeOptions = computed(() => {
+  if (healthInfo.value?.regulations?.length) {
+    return [
+      { label: `全部收錄法規 (${healthInfo.value.regulations.length} 部)`, value: '' },
+      ...healthInfo.value.regulations.map((r) => ({
+        label: `${r.name} (${r.pcode})`,
+        value: r.pcode,
+      })),
+    ];
+  }
+  return [
+    { label: '全部收錄法規', value: '' },
+    { label: '營造安全衛生設施標準 (N0060014)', value: 'N0060014' },
+    { label: '職業安全衛生設施規則 (N0060009)', value: 'N0060009' },
+    { label: '職業安全衛生法 (N0060001)', value: 'N0060001' },
+    { label: '職業安全衛生法施行細則 (N0060002)', value: 'N0060002' },
+    { label: '職業安全衛生管理辦法 (N0060027)', value: 'N0060027' },
+    { label: '職業安全衛生教育訓練規則 (N0060010)', value: 'N0060010' },
+    { label: '勞工作業環境監測實施辦法 (N0060033 · 2027補充)', value: 'N0060033' },
+  ];
+});
 
 async function initBackendMetadata() {
   try {
@@ -861,9 +946,11 @@ async function runAiQuery() {
   apiError.value = null;
   feedbackGiven.value = null;
   try {
+    const effectiveAsOfDate =
+      queryTimeMode.value === 'as_of_date' ? customAsOfDate.value : queryAsOfDate.value;
     const res = await regulationApiService.queryRegulations(q, {
       queryMode: queryTimeMode.value,
-      asOfDate: queryAsOfDate.value,
+      asOfDate: effectiveAsOfDate,
     });
     queryResult.value = res;
     topicsExpanded.value = false;

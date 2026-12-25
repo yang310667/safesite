@@ -47,7 +47,7 @@ export function normalizeArticleStatus(
   return 'unknown';
 }
 
-export type QueryMode = 'current' | 'upcoming' | 'compare';
+export type QueryMode = 'current' | 'upcoming' | 'compare' | 'as_of_date';
 
 export type ReformDynamicStatus =
   | 'UPCOMING'
@@ -85,11 +85,79 @@ export interface ArticlePriorVersionRecord {
   article_id: string;
   pcode: string;
   article_no: string;
+  version_id?: string;
   version_label: string;
+  published_date?: string | null;
   effective_from: string | null;
   effective_until: string | null;
   full_text: string;
   official_source_url: string;
+  content_hash?: string;
+  review_status?: string;
+  lifecycle_status?: string;
+  imported_at?: string;
+}
+
+export type ScheduleReviewStatus =
+  | 'MOJ_PDF_TEXT_PARSED'
+  | 'PENDING_HUMAN_REVIEW'
+  | 'EHS_HUMAN_VERIFIED';
+
+export interface ScheduleEntryRecord {
+  id: string;
+  attachment_id: string;
+  pcode: string;
+  regulation_name: string;
+  article_no: string;
+  article_id: string;
+  schedule_no: string;
+  schedule_title: string;
+  target_role: string;
+  category: string;
+  metric_item: string;
+  operator: string;
+  value_text: string;
+  unit: string;
+  numeric_value: number | null;
+  applicable_conditions: string;
+  exceptions_notes: string;
+  effective_version: string;
+  effective_date: string | null;
+  official_pdf_url: string;
+  source_page: number;
+  review_status: ScheduleReviewStatus;
+}
+
+export interface CrossLawReferenceCheck {
+  sourceArticleId: string;
+  referencedArticleId: string;
+  referencedLabel: string;
+  effectiveDate: string | null;
+  statusAtAsOfDate: 'active' | 'pending' | 'repealed' | 'unknown';
+  warning: string;
+  officialUrl: string;
+}
+
+export interface ArticleComparisonDiff {
+  articleId: string;
+  pcode: string;
+  regulationName: string;
+  articleNo: string;
+  effectiveDate: string | null;
+  priorVersionStatus: PriorVersionStatus;
+  priorVersionLabel: string;
+  newVersionLabel: string;
+  comparable: boolean;
+  notice: string;
+  lines: TextDiffLine[];
+  counts: {
+    added: number;
+    removed: number;
+    modified: number;
+    unchanged: number;
+  };
+  officialPriorUrl?: string;
+  officialNewUrl: string;
 }
 
 export interface RegulationReformRecord {
@@ -461,6 +529,26 @@ export interface RegulationQueryResponse {
     parseStatus: string;
     parseNote: string;
   }>;
+  scheduleEntries?: Array<{
+    id: string;
+    pcode: string;
+    regulationName: string;
+    articleNo: string;
+    scheduleNo: string;
+    scheduleTitle: string;
+    targetRole: string;
+    metricItem: string;
+    valueText: string;
+    applicableConditions: string;
+    exceptionsNotes: string;
+    effectiveVersion: string;
+    effectiveDate: string | null;
+    officialPdfUrl: string;
+    sourcePage: number;
+    reviewStatus: ScheduleReviewStatus;
+  }>;
+  crossLawChecks?: CrossLawReferenceCheck[];
+  comparisonDiff?: ArticleComparisonDiff | null;
   highlights: RegulationHighlight[];
   clarificationOptions: ClarificationOption[];
   verificationStatus: VerificationStatus;
