@@ -25,6 +25,79 @@ export type QueryFeedbackType =
   | 'SUSPECTED_ERROR'
   | 'MISSING_CONDITION';
 
+export type QueryMode = 'current' | 'upcoming' | 'compare';
+
+export interface RegulationAttachmentItem {
+  id: string;
+  pcode: string;
+  articleNo: string;
+  title: string;
+  officialUrl: string;
+  effectiveDate: string | null;
+  parseStatus: string;
+  parseNote: string;
+}
+
+export interface ReformDiffLine {
+  type: 'added' | 'removed' | 'modified' | 'unchanged';
+  oldLine?: string;
+  newLine?: string;
+}
+
+export interface ReformHubItem {
+  id: string;
+  reformYear: number;
+  pcode: string;
+  regulationName: string;
+  title: string;
+  topic: string;
+  targetArticles: string[];
+  targetAttachments: string[];
+  modifiedDate: string | null;
+  effectiveDate: string | null;
+  isPhased: boolean;
+  dynamicStatus: 'UPCOMING' | 'EFFECTIVE' | 'PHASED' | 'PENDING_CONFIRMATION';
+  dynamicStatusLabel: string;
+  daysRemaining: number | null;
+  scopeNote: string;
+  changeType: 'NEW_ARTICLE' | 'AMENDED_ARTICLE' | 'AMENDED_ATTACHMENT' | 'ANNOUNCEMENT';
+  impactedGroups: string[];
+  summary: {
+    whatChanged?: string;
+    whoIsImpacted?: string;
+    differenceFromPast?: string;
+    sitePreparation?: string[];
+    effectiveFrom?: string;
+    relatedSources?: string[];
+  };
+  checklist: string[];
+  officialSources: Array<{ label: string; url: string }>;
+  priorVersionStatus: 'NEW_ARTICLE_NO_PRIOR' | 'OFFICIAL_PRIOR_AVAILABLE' | 'PRIOR_UNAVAILABLE_PENDING_ARCHIVE';
+  priorVersionLabel: string;
+  diff: {
+    comparable: boolean;
+    notice: string;
+    lines: ReformDiffLine[];
+  };
+  articles: Array<RegulationCitation & { highlights?: RegulationHighlight[] }>;
+  attachments: Array<{
+    id: string;
+    title: string;
+    officialUrl: string;
+    effectiveDate: string | null;
+    parseStatus: string;
+    parseNote: string;
+  }>;
+}
+
+export interface ReformHubResponse {
+  year: number;
+  timezone: string;
+  asOfDate: string;
+  total: number;
+  reforms: ReformHubItem[];
+}
+
 export interface KeyRequirementCard {
   id: string;
   requirementItem: string;
@@ -101,12 +174,15 @@ export interface RegulationQueryResponse {
   exceptions: string[];
   safetyNotes: string[];
   citations: RegulationCitation[];
+  attachments?: RegulationAttachmentItem[];
   highlights?: RegulationHighlight[];
   clarificationOptions: ClarificationOption[];
   verificationStatus: string;
   verificationNotes: string[];
   knowledgeBaseVersion: string;
   lastSyncedAt: string | null;
+  asOfDate?: string;
+  queryMode?: QueryMode;
   responseTime: number;
   tokenUsage?: {
     promptTokens: number;
@@ -367,7 +443,10 @@ export const regulationApiService = {
     return fetchJsonWithTimeout(`${base}/api/regulations/categories`);
   },
 
-  async queryRegulations(query: string): Promise<RegulationQueryResponse> {
+  async queryRegulations(
+    query: string,
+    options?: { asOfDate?: string; queryMode?: QueryMode }
+  ): Promise<RegulationQueryResponse> {
     const base = getRegulationApiBaseUrl();
     if (!base) {
       return {
@@ -395,8 +474,28 @@ export const regulationApiService = {
 
     return fetchJsonWithTimeout<RegulationQueryResponse>(`${base}/api/regulations/query`, {
       method: 'POST',
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({
+        query,
+        asOfDate: options?.asOfDate || undefined,
+        queryMode: options?.queryMode || undefined,
+      }),
     });
+  },
+
+  async getReforms(params?: {
+    year?: number;
+    asOfDate?: string;
+    topic?: string;
+    q?: string;
+  }): Promise<ReformHubResponse> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址 (VITE_REGULATION_API_URL)。');
+    const qs = new URLSearchParams();
+    if (params?.year) qs.set('year', String(params.year));
+    if (params?.asOfDate) qs.set('asOfDate', params.asOfDate);
+    if (params?.topic) qs.set('topic', params.topic);
+    if (params?.q) qs.set('q', params.q);
+    return fetchJsonWithTimeout<ReformHubResponse>(`${base}/api/reforms?${qs.toString()}`);
   },
 
   async searchArticles(params: {

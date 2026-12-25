@@ -29,7 +29,7 @@
       </template>
     </PageHeader>
 
-    <!-- Focused 3-Tab Module Switch (No extra sidebar clutter!) -->
+    <!-- Focused 4-Tab Module Switch (No extra sidebar clutter!) -->
     <div class="ss-card q-px-md q-pt-xs q-mb-md">
       <q-tabs
         v-model="activeModuleTab"
@@ -42,6 +42,7 @@
         <q-tab name="lookup" icon="gavel" label="AI 法規快查" />
         <q-tab name="kb" icon="menu_book" label="知識庫總覽與條文" />
         <q-tab name="governance" icon="admin_panel_settings" label="審核與版本治理（管理員）" />
+        <q-tab name="reforms" icon="new_releases" label="2027 職安新制" />
       </q-tabs>
     </div>
 
@@ -51,6 +52,8 @@
     />
 
     <RegulationGovernanceTab v-else-if="activeModuleTab === 'governance'" />
+
+    <NewReforms2027Tab v-else-if="activeModuleTab === 'reforms'" @ask-reform="handleAskReform" />
 
     <template v-else>
       <!-- Main Professional Search Box -->
@@ -103,20 +106,39 @@
           </div>
         </div>
 
-        <!-- Quick FAQ Chips -->
-        <div class="row items-center q-gutter-xs q-mt-sm">
-          <span class="text-caption text-grey-7 q-mr-xs">常見查詢：</span>
-          <q-chip
-            v-for="faq in quickFaqs"
-            :key="faq"
-            clickable
-            dense
-            outline
-            color="primary"
-            size="sm"
-            :label="faq"
-            @click="triggerQuickQuery(faq)"
-          />
+        <!-- Time-Aware Mode + Quick FAQ Chips -->
+        <div class="row items-center justify-between q-col-gutter-xs q-mt-sm">
+          <div class="col-12 col-lg row items-center q-gutter-xs">
+            <span class="text-caption text-grey-7 q-mr-xs">常見查詢：</span>
+            <q-chip
+              v-for="faq in quickFaqs"
+              :key="faq"
+              clickable
+              dense
+              outline
+              color="primary"
+              size="sm"
+              :label="faq"
+              @click="triggerQuickQuery(faq)"
+            />
+          </div>
+          <div class="col-12 col-lg-auto row items-center q-gutter-xs">
+            <q-btn-toggle
+              v-model="queryTimeMode"
+              dense
+              no-caps
+              unelevated
+              size="xs"
+              toggle-color="amber-9"
+              color="grey-2"
+              text-color="grey-8"
+              :options="[
+                { label: '現行法規', value: 'current' },
+                { label: '預告新制', value: 'upcoming' },
+                { label: '新舊比較', value: 'compare' },
+              ]"
+            />
+          </div>
         </div>
       </div>
 
@@ -369,6 +391,30 @@
                 :label="`《${cit.regulationName}》${cit.articleNo}`"
                 @click="locateArticle(cit.articleId)"
               />
+            </div>
+
+            <!-- Official MOJ PDF Attachments when cited articles reference tables -->
+            <div
+              v-if="queryResult.attachments && queryResult.attachments.length > 0"
+              class="q-pa-sm q-px-md rounded-borders bg-amber-1 q-mb-md"
+            >
+              <div class="text-caption text-weight-bold text-amber-10 q-mb-xs">
+                相關官方附表 PDF（未逐格解析，請開啟官方檔案核對詳細時數與配置）
+              </div>
+              <div class="row q-gutter-xs">
+                <q-btn
+                  v-for="att in queryResult.attachments"
+                  :key="att.id"
+                  outline
+                  dense
+                  size="sm"
+                  color="primary"
+                  icon="picture_as_pdf"
+                  :label="att.title"
+                  :href="att.officialUrl"
+                  target="_blank"
+                />
+              </div>
             </div>
 
             <div v-if="queryResult.safetyNotes.length > 0" class="q-pa-sm q-px-md rounded-borders bg-grey-1 q-mb-md">
@@ -661,6 +707,7 @@ import {
   regulationApiService,
   type HealthCheckResponse,
   type QueryFeedbackType,
+  type QueryMode,
   type RawArticleSearchItem,
   type RegulationCategoryItem,
   type RegulationHighlight,
@@ -673,13 +720,16 @@ import EmptyState from '@/components/common/EmptyState.vue';
 import HighlightedLegalText from '@/components/regulations/HighlightedLegalText.vue';
 import KnowledgeBaseBrowserTab from '@/components/regulations/KnowledgeBaseBrowserTab.vue';
 import RegulationGovernanceTab from '@/components/regulations/RegulationGovernanceTab.vue';
+import NewReforms2027Tab from '@/components/regulations/NewReforms2027Tab.vue';
 
 const $q = useQuasar();
 const route = useRoute();
 
-const activeModuleTab = ref<'lookup' | 'kb' | 'governance'>('lookup');
+const activeModuleTab = ref<'lookup' | 'kb' | 'governance' | 'reforms'>('lookup');
 const kbTargetArticleId = ref<string | null>(null);
 const topicsExpanded = ref(true);
+const queryTimeMode = ref<QueryMode>('current');
+const queryAsOfDate = ref<string | undefined>(undefined);
 
 function tierBadgeColor(tier?: string): string {
   if (tier === 'EHS_HUMAN_VERIFIED') return 'positive';
@@ -811,7 +861,10 @@ async function runAiQuery() {
   apiError.value = null;
   feedbackGiven.value = null;
   try {
-    const res = await regulationApiService.queryRegulations(q);
+    const res = await regulationApiService.queryRegulations(q, {
+      queryMode: queryTimeMode.value,
+      asOfDate: queryAsOfDate.value,
+    });
     queryResult.value = res;
     topicsExpanded.value = false;
     initExpandedForCitations(res);
@@ -886,11 +939,24 @@ onMounted(() => {
   void initBackendMetadata();
 });
 
+function handleAskReform(payload: { query: string; mode: QueryMode; asOfDate?: string }) {
+  activeModuleTab.value = 'lookup';
+  searchMode.value = 'ai';
+  queryTimeMode.value = payload.mode;
+  queryAsOfDate.value = payload.asOfDate;
+  queryText.value = payload.query;
+  void runAiQuery();
+}
+
 watch(
-  () => route.query.q,
-  (incoming) => {
-    if (typeof incoming === 'string' && incoming.trim()) {
-      queryText.value = incoming.trim();
+  () => [route.query.q, route.query.tab],
+  ([incomingQ, incomingTab]) => {
+    if (incomingTab === 'reforms' || incomingTab === 'kb' || incomingTab === 'governance') {
+      activeModuleTab.value = incomingTab;
+    }
+    if (typeof incomingQ === 'string' && incomingQ.trim()) {
+      activeModuleTab.value = 'lookup';
+      queryText.value = incomingQ.trim();
       searchMode.value = 'ai';
       void runAiQuery();
     }

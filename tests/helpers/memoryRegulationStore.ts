@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  ArticlePriorVersionRecord,
   RegulationAliasRecord,
   RegulationArticleRecord,
+  RegulationAttachmentRecord,
   RegulationRecord,
+  RegulationReformRecord,
   SafetyRequirementRecord,
 } from '../../worker/src/types';
 import type { RegulationDataStore } from '../../worker/src/repositories/regulationRepository';
@@ -37,7 +40,9 @@ interface ImportedJsonReg {
   }>;
 }
 
-export function createMemoryRegulationFixtures(): {
+export function createMemoryRegulationFixtures(options?: {
+  priorVersions?: ArticlePriorVersionRecord[];
+}): {
   store: RegulationDataStore;
   articles: RegulationArticleRecord[];
   regulations: RegulationRecord[];
@@ -45,6 +50,71 @@ export function createMemoryRegulationFixtures(): {
 } {
   const jsonPath = path.resolve(process.cwd(), 'worker/data/imported-regulations.json');
   const imported = JSON.parse(fs.readFileSync(jsonPath, 'utf-8')) as ImportedJsonReg[];
+  const n33Path = path.resolve(process.cwd(), 'worker/data/imported-n0060033-2027.json');
+  const n33Data = fs.existsSync(n33Path)
+    ? (JSON.parse(fs.readFileSync(n33Path, 'utf-8')) as {
+        regulation?: ImportedJsonReg;
+        articles?: ImportedJsonReg['articles'];
+      })
+    : null;
+  const attPath = path.resolve(process.cwd(), 'worker/data/imported-attachments.json');
+  const rawAttachments = fs.existsSync(attPath)
+    ? (JSON.parse(fs.readFileSync(attPath, 'utf-8')) as Array<{
+        id: string;
+        pcode: string;
+        regulationName: string;
+        articleNoNormalized: string;
+        articleId: string | null;
+        title: string;
+        fileName: string;
+        officialUrl: string;
+        effectiveDate: string | null;
+        parseStatus: RegulationAttachmentRecord['parse_status'];
+        parseNote: string;
+      }>)
+    : [];
+  const attachments: RegulationAttachmentRecord[] = rawAttachments.map((a) => ({
+    id: a.id,
+    pcode: a.pcode,
+    regulation_name: a.regulationName,
+    article_no_normalized: a.articleNoNormalized,
+    article_id: a.articleId,
+    title: a.title,
+    file_name: a.fileName,
+    official_url: a.officialUrl,
+    effective_date: a.effectiveDate,
+    parse_status: a.parseStatus,
+    parse_note: a.parseNote,
+  }));
+
+  const reformsPath = path.resolve(process.cwd(), 'worker/data/seeded-reforms-2027.json');
+  const rawReforms = fs.existsSync(reformsPath)
+    ? (JSON.parse(fs.readFileSync(reformsPath, 'utf-8')) as Array<Record<string, unknown>>)
+    : [];
+  const reforms: RegulationReformRecord[] = rawReforms.map((r) => ({
+    id: String(r.id),
+    reform_year: Number(r.reform_year),
+    pcode: String(r.pcode),
+    regulation_name: String(r.regulation_name),
+    title: String(r.title),
+    topic: String(r.topic),
+    target_articles_json: JSON.stringify(r.target_articles ?? []),
+    target_article_ids_json: JSON.stringify(r.target_article_ids ?? []),
+    target_attachments_json: JSON.stringify(r.target_attachments ?? []),
+    modified_date: (r.modified_date as string | null) ?? null,
+    effective_date: (r.effective_date as string | null) ?? null,
+    is_phased: Number(r.is_phased ?? 0),
+    scope_note: String(r.scope_note ?? ''),
+    change_type: r.change_type as RegulationReformRecord['change_type'],
+    impacted_groups_json: JSON.stringify(r.impacted_groups ?? []),
+    summary_json: JSON.stringify(r.summary ?? {}),
+    checklist_json: JSON.stringify(r.checklist ?? []),
+    official_sources_json: JSON.stringify(r.official_sources ?? []),
+    prior_version_status: r.prior_version_status as RegulationReformRecord['prior_version_status'],
+    prior_version_label: String(r.prior_version_label ?? ''),
+    prior_text: String(r.prior_text ?? ''),
+  }));
+  const priorVersions = options?.priorVersions ?? [];
   const sqlPath = path.resolve(process.cwd(), 'worker/migrations/0003_seed_aliases_and_requirements.sql');
   const sql = fs.readFileSync(sqlPath, 'utf-8');
 
@@ -133,6 +203,45 @@ export function createMemoryRegulationFixtures(): {
     }
   }
 
+  if (n33Data?.regulation && Array.isArray(n33Data.articles)) {
+    const nr = n33Data.regulation;
+    regMap.set(nr.id, {
+      id: nr.id,
+      pcode: nr.pcode,
+      name: nr.name,
+      category: nr.category,
+      source_type: 'SUPPLEMENTAL_2027_ONLY',
+      official_url: nr.official_url || 'https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=N0060033',
+      modified_date: nr.modified_date ?? '2026-06-12',
+      effective_date: null,
+      effective_note: nr.effective_note ?? '',
+      version_label: nr.version_label ?? 'MOJ-2026-06-12',
+      effective_status: 'EFFECTIVE',
+      last_synced_at: nr.last_synced_at ?? new Date().toISOString(),
+    });
+    for (const a of n33Data.articles) {
+      articles.push({
+        id: a.id,
+        regulation_id: nr.id,
+        pcode: a.pcode,
+        regulation_name: nr.name,
+        modified_date: nr.modified_date ?? '2026-06-12',
+        effective_date: null,
+        chapter: a.chapter,
+        article_no: a.article_no,
+        article_no_normalized: a.article_no_normalized,
+        paragraphs_json: JSON.stringify(a.paragraphs),
+        full_text: a.full_text,
+        topic_tags: JSON.stringify(a.topic_tags),
+        official_url: a.official_url,
+        effective_status: a.effective_status,
+        article_status: a.article_status,
+        article_effective_date: a.article_effective_date ?? '2027-01-01',
+        article_effective_note: a.article_effective_note ?? '',
+      });
+    }
+  }
+
   const enrichedReqs = requirements.map((sr) => {
     const reg = regMap.get(sr.regulation_id);
     const art = articles.find((a) => a.id === sr.article_id);
@@ -185,6 +294,31 @@ export function createMemoryRegulationFixtures(): {
     async insertQueryLog() {},
     async updateQueryFeedback() {
       return true;
+    },
+    async listAttachments(params) {
+      return attachments.filter((a) => {
+        if (params?.pcode && a.pcode !== params.pcode) return false;
+        if (params?.articleNo && a.article_no_normalized !== params.articleNo.replace(/[^0-9-]/g, '')) return false;
+        return true;
+      });
+    },
+    async listReforms(params) {
+      return reforms.filter((r) => {
+        if (params?.year && r.reform_year !== params.year) return false;
+        if (params?.topic && r.topic !== params.topic) return false;
+        if (params?.q && !`${r.title} ${r.regulation_name} ${r.summary_json}`.includes(params.q)) return false;
+        return true;
+      });
+    },
+    async getPriorVersionForArticle(articleId, asOfDate) {
+      return (
+        priorVersions.find(
+          (p) =>
+            p.article_id === articleId &&
+            (!p.effective_from || p.effective_from <= asOfDate) &&
+            (!p.effective_until || p.effective_until >= asOfDate)
+        ) ?? null
+      );
     },
   };
 

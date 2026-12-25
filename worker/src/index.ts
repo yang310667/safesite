@@ -13,6 +13,11 @@ import { D1RegulationRepository } from './repositories/regulationRepository';
 import { executeRegulationQuery } from './services/regulationQueryPipeline';
 import { buildVerifiedHighlights } from './services/semanticHighlighter';
 import {
+  computeDynamicReformStatus,
+  computeOfficialTextDiff,
+  resolveAsOfDate,
+} from './services/reformService';
+import {
   activateUpdateDiff,
   rollbackToVersionSnapshot,
   stageRegulationUpdateDiff,
@@ -258,6 +263,154 @@ export default {
         return jsonResponse({ pcode, chapters }, 200, corsHeaders);
       }
 
+      // 4b. GET /api/kb/attachments?pcode=...&articleNo=...
+      if (request.method === 'GET' && pathname === '/api/kb/attachments') {
+        const pcode = (url.searchParams.get('pcode') || '').trim() || undefined;
+        const articleNo = (url.searchParams.get('articleNo') || '').trim() || undefined;
+        const list = await repo.listAttachments({ pcode, articleNo });
+        return jsonResponse(
+          {
+            total: list.length,
+            attachments: list.map((a) => ({
+              id: a.id,
+              pcode: a.pcode,
+              regulationName: a.regulation_name,
+              articleNo: a.article_no_normalized ? `第 ${a.article_no_normalized} 條` : '',
+              articleId: a.article_id,
+              title: a.title,
+              fileName: a.file_name,
+              officialUrl: a.official_url,
+              effectiveDate: a.effective_date,
+              parseStatus: a.parse_status,
+              parseNote: a.parse_note,
+            })),
+          },
+          200,
+          corsHeaders
+        );
+      }
+
+      // 4c. GET /api/reforms?year=2027&asOfDate=...&topic=...&q=...
+      //     Extensible Reform Hub directly backed by D1 regulations, articles & attachments (zero duplication!)
+      if (request.method === 'GET' && pathname === '/api/reforms') {
+        const yearParam = Number(url.searchParams.get('year') || '2027');
+        const asOfDate = resolveAsOfDate(url.searchParams.get('asOfDate'));
+        const topic = (url.searchParams.get('topic') || '').trim() || undefined;
+        const q = (url.searchParams.get('q') || '').trim() || undefined;
+
+        const [reforms, allAttachments] = await Promise.all([
+          repo.listReforms({ year: Number.isFinite(yearParam) ? yearParam : 2027, topic, q }),
+          repo.listAttachments(),
+        ]);
+
+        const enriched = await Promise.all(
+          reforms.map(async (r) => {
+            const dyn = computeDynamicReformStatus(r.effective_date, r.is_phased === 1, asOfDate);
+            const targetArtIds = JSON.parse(r.target_article_ids_json || '[]') as string[];
+            const artList = [];
+            for (const aid of targetArtIds) {
+              const art = await repo.getArticleById(aid);
+              if (art) {
+                const citObj = {
+                  articleId: art.id,
+                  pcode: art.pcode,
+                  regulationName: art.regulation_name || r.regulation_name,
+                  chapter: art.chapter,
+                  articleNo: art.article_no,
+                  fullText: art.full_text,
+                  officialUrl: art.official_url,
+                  modifiedDate: art.modified_date ?? null,
+                  effectiveDate: art.article_effective_date ?? r.effective_date,
+                  articleEffectiveDate: art.article_effective_date ?? r.effective_date,
+                  articleStatus:
+                    art.article_effective_date && art.article_effective_date <= asOfDate
+                      ? ('active' as const)
+                      : normalizeArticleStatus(art.article_status, art.effective_status),
+                  effectiveStatus: art.effective_status,
+                  sourceType: 'NATIONAL_LAW',
+                };
+                const hl = buildVerifiedHighlights({
+                  citations: [citObj],
+                  keyRequirements: [],
+                  semanticTerms: [
+                    { term: '風險評估', reason: '2027 新制核心義務' },
+                    { term: '通報', reason: '2027 新制通報義務' },
+                    { term: '安全帶', reason: '2027 設施規則重點' },
+                    { term: '三年', reason: '法定紀錄保存年限' },
+                  ],
+                });
+                artList.push({ ...citObj, highlights: hl });
+              }
+            }
+
+            const combinedNewText = artList
+              .map((a) => `【${a.articleNo}】\n${a.fullText}`)
+              .join('\n\n');
+            const diff = computeOfficialTextDiff({
+              priorVersionStatus: r.prior_version_status,
+              priorText: r.prior_text,
+              newText: combinedNewText,
+            });
+
+            const relatedAttachments = allAttachments
+              .filter(
+                (att) =>
+                  att.pcode === r.pcode &&
+                  (att.effective_date === r.effective_date ||
+                    (att.article_id && targetArtIds.includes(att.article_id)))
+              )
+              .map((a) => ({
+                id: a.id,
+                title: a.title,
+                officialUrl: a.official_url,
+                effectiveDate: a.effective_date,
+                parseStatus: a.parse_status,
+                parseNote: a.parse_note,
+              }));
+
+            return {
+              id: r.id,
+              reformYear: r.reform_year,
+              pcode: r.pcode,
+              regulationName: r.regulation_name,
+              title: r.title,
+              topic: r.topic,
+              targetArticles: JSON.parse(r.target_articles_json || '[]'),
+              targetAttachments: JSON.parse(r.target_attachments_json || '[]'),
+              modifiedDate: r.modified_date,
+              effectiveDate: r.effective_date,
+              isPhased: r.is_phased === 1,
+              dynamicStatus: dyn.status,
+              dynamicStatusLabel: dyn.label,
+              daysRemaining: dyn.daysRemaining,
+              scopeNote: r.scope_note,
+              changeType: r.change_type,
+              impactedGroups: JSON.parse(r.impacted_groups_json || '[]'),
+              summary: JSON.parse(r.summary_json || '{}'),
+              checklist: JSON.parse(r.checklist_json || '[]'),
+              officialSources: JSON.parse(r.official_sources_json || '[]'),
+              priorVersionStatus: r.prior_version_status,
+              priorVersionLabel: r.prior_version_label,
+              diff,
+              articles: artList,
+              attachments: relatedAttachments,
+            };
+          })
+        );
+
+        return jsonResponse(
+          {
+            year: Number.isFinite(yearParam) ? yearParam : 2027,
+            timezone: 'Asia/Taipei',
+            asOfDate,
+            total: enriched.length,
+            reforms: enriched,
+          },
+          200,
+          corsHeaders
+        );
+      }
+
       // 5. GET /api/kb/articles?pcode=...&chapter=...&q=...&articleNo=...&limit=...&offset=...
       //    Supports browsing & deterministic numeric/keyword highlighting WITHOUT calling AI!
       if (request.method === 'GET' && pathname === '/api/kb/articles') {
@@ -470,15 +623,23 @@ export default {
           );
         }
 
-        let body: { query?: unknown };
+        let body: { query?: unknown; asOfDate?: unknown; queryMode?: unknown };
         try {
-          body = (await request.json()) as { query?: unknown };
+          body = (await request.json()) as { query?: unknown; asOfDate?: unknown; queryMode?: unknown };
         } catch {
           return jsonResponse({ status: 'error', answer: '請提供有效之 JSON 查詢格式。' }, 400, corsHeaders);
         }
 
         const queryStr = typeof body.query === 'string' ? body.query : '';
-        const result = await executeRegulationQuery(queryStr, repo, env);
+        const asOfDate = typeof body.asOfDate === 'string' ? body.asOfDate : undefined;
+        const queryMode =
+          body.queryMode === 'upcoming' || body.queryMode === 'compare' || body.queryMode === 'current'
+            ? body.queryMode
+            : undefined;
+        const result = await executeRegulationQuery(queryStr, repo, env, fetch, {
+          asOfDate,
+          queryMode,
+        });
         return jsonResponse(result, result.status === 'error' ? 400 : 200, corsHeaders);
       }
 

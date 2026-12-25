@@ -47,20 +47,94 @@ export function normalizeArticleStatus(
   return 'unknown';
 }
 
+export type QueryMode = 'current' | 'upcoming' | 'compare';
+
+export type ReformDynamicStatus =
+  | 'UPCOMING'
+  | 'EFFECTIVE'
+  | 'PHASED'
+  | 'PENDING_CONFIRMATION';
+
+export type PriorVersionStatus =
+  | 'NEW_ARTICLE_NO_PRIOR'
+  | 'OFFICIAL_PRIOR_AVAILABLE'
+  | 'PRIOR_UNAVAILABLE_PENDING_ARCHIVE';
+
+export interface TextDiffLine {
+  type: 'added' | 'removed' | 'modified' | 'unchanged';
+  oldLine?: string;
+  newLine?: string;
+}
+
+export interface RegulationAttachmentRecord {
+  id: string;
+  pcode: string;
+  regulation_name: string;
+  article_no_normalized: string;
+  article_id: string | null;
+  title: string;
+  file_name: string;
+  official_url: string;
+  effective_date: string | null;
+  parse_status: 'OFFICIAL_PDF_LINK_ONLY' | 'TEXT_PARSED' | 'UNPARSED_PDF';
+  parse_note: string;
+}
+
+export interface ArticlePriorVersionRecord {
+  id: string;
+  article_id: string;
+  pcode: string;
+  article_no: string;
+  version_label: string;
+  effective_from: string | null;
+  effective_until: string | null;
+  full_text: string;
+  official_source_url: string;
+}
+
+export interface RegulationReformRecord {
+  id: string;
+  reform_year: number;
+  pcode: string;
+  regulation_name: string;
+  title: string;
+  topic: string;
+  target_articles_json: string;
+  target_article_ids_json: string;
+  target_attachments_json: string;
+  modified_date: string | null;
+  effective_date: string | null;
+  is_phased: number;
+  scope_note: string;
+  change_type: 'NEW_ARTICLE' | 'AMENDED_ARTICLE' | 'AMENDED_ATTACHMENT' | 'ANNOUNCEMENT';
+  impacted_groups_json: string;
+  summary_json: string;
+  checklist_json: string;
+  official_sources_json: string;
+  prior_version_status: PriorVersionStatus;
+  prior_version_label: string;
+  prior_text: string;
+}
+
 export function isArticleCurrentlyActive(
   article: {
     article_status?: string | null;
     effective_status?: string | null;
     article_effective_date?: string | null;
   },
-  todayIso = new Date().toISOString().slice(0, 10)
+  asOfDate?: string
 ): boolean {
+  const refDate = asOfDate && /^\d{4}-\d{2}-\d{2}$/.test(asOfDate)
+    ? asOfDate
+    : new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const st = normalizeArticleStatus(article.article_status, article.effective_status);
-  if (st !== 'active') return false;
-  if (article.article_effective_date && article.article_effective_date > todayIso) {
-    return false;
+  if (st === 'repealed' || st === 'historical' || st === 'unknown') return false;
+  // Time-aware evaluation: if an article has an explicit effective date (e.g. 2027-01-01),
+  // it becomes active automatically once asOfDate >= article_effective_date!
+  if (article.article_effective_date) {
+    return article.article_effective_date <= refDate;
   }
-  return true;
+  return st === 'active';
 }
 
 export function deriveVerificationTier(req: {
@@ -377,12 +451,24 @@ export interface RegulationQueryResponse {
   exceptions: string[];
   safetyNotes: string[];
   citations: RegulationCitation[];
+  attachments?: Array<{
+    id: string;
+    pcode: string;
+    articleNo: string;
+    title: string;
+    officialUrl: string;
+    effectiveDate: string | null;
+    parseStatus: string;
+    parseNote: string;
+  }>;
   highlights: RegulationHighlight[];
   clarificationOptions: ClarificationOption[];
   verificationStatus: VerificationStatus;
   verificationNotes: string[];
   knowledgeBaseVersion: string;
   lastSyncedAt: string | null;
+  asOfDate?: string;
+  queryMode?: QueryMode;
   responseTime: number;
   tokenUsage?: TokenUsageInfo;
   ragLayers?: {

@@ -3,6 +3,7 @@ import {
   normalizeArticleStatus,
   type ClarificationOption,
   type QueryIntentType,
+  type QueryMode,
   type RegulationAliasRecord,
   type RegulationArticleRecord,
   type RegulationCitation,
@@ -16,6 +17,16 @@ import { anonymizeQueryForLog, detectPromptInjection, sanitizeUserQuery } from '
 import { buildVerifiedRequirementCards, verifyLlmOutput } from './answerVerifier';
 import { synthesizeWithLlm } from './llmClient';
 import { buildVerifiedHighlights } from './semanticHighlighter';
+import {
+  computeDynamicReformStatus,
+  computeOfficialTextDiff,
+  resolveAsOfDate,
+} from './reformService';
+
+export interface RegulationQueryOptions {
+  asOfDate?: string;
+  queryMode?: QueryMode;
+}
 
 /**
  * Layer 1: Structured Query Intent Understanding (Day 5 Phase 2 — 6 Intent Types)
@@ -52,6 +63,7 @@ const REGULATION_NAME_HINTS: Array<{ pcode: string; patterns: string[] }> = [
   { pcode: 'N0060002', patterns: ['職業安全衛生法施行細則', '職安法施行細則', '施行細則', 'N0060002'] },
   { pcode: 'N0060027', patterns: ['職業安全衛生管理辦法', '職安管理辦法', '管理辦法', 'N0060027'] },
   { pcode: 'N0060010', patterns: ['職業安全衛生教育訓練規則', '教育訓練規則', '職安訓練規則', 'N0060010'] },
+  { pcode: 'N0060033', patterns: ['勞工作業環境監測實施辦法', '作業環境監測實施辦法', 'N0060033'] },
 ];
 
 const SPECIFIC_SCAFFOLD_TERMS = [
@@ -92,7 +104,8 @@ const SPECIFIC_SAFETY_TERMS = [
   '安全衛生工作守則', '工作守則', '勞工代表', '勞動檢查機構', '安全衛生管理',
   '職業安全衛生管理人員', '業務主管', '管理師', '管理員', '自動檢查', '管理計畫',
   '安全衛生委員會', '教育訓練', '在職教育訓練', '一般安全衛生教育訓練', '回訓', '時數',
-  '職業安全衛生', '職安', '營造',
+  '職業安全衛生', '職安', '營造', '2027', '新制', '新規定', '明年元旦', '元旦', '事前通報',
+  '危險作業', '作業前通報', '作業環境監測', '矽甲烷', '四氫化矽', '熱媒油', 'LOTO', '附表',
 ];
 
 const MEASURE_TERMS = ['寬度', '高度', '間距', '連接', '設計', '強度', '角度', '斜度', '淨距', '直徑', '前方', '板長', '時數'];
@@ -147,9 +160,18 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
   }
 
   const explicitPcodes: string[] = [];
-  for (const hint of REGULATION_NAME_HINTS) {
-    if (hint.patterns.some((p) => rawQuery.includes(p))) {
-      explicitPcodes.push(hint.pcode);
+  // Match longest regulation names first so "職業安全衛生法施行細則" does not falsely trigger "職業安全衛生法" (N0060001)
+  const sortedHintEntries = REGULATION_NAME_HINTS.flatMap((hint) =>
+    hint.patterns.map((pattern) => ({ pcode: hint.pcode, pattern }))
+  ).sort((a, b) => b.pattern.length - a.pattern.length);
+
+  let remainingQueryForHints = rawQuery;
+  for (const entry of sortedHintEntries) {
+    if (remainingQueryForHints.includes(entry.pattern)) {
+      if (!explicitPcodes.includes(entry.pcode)) {
+        explicitPcodes.push(entry.pcode);
+      }
+      remainingQueryForHints = remainingQueryForHints.split(entry.pattern).join(' ');
     }
   }
 
@@ -592,8 +614,25 @@ function scoreArticleRelevance(
   return score;
 }
 
-function toCitation(art: RegulationArticleRecord): RegulationCitation {
-  const artStatus = normalizeArticleStatus(art.article_status, art.effective_status);
+function toCitation(art: RegulationArticleRecord, asOfDate?: string): RegulationCitation {
+  let artStatus = normalizeArticleStatus(art.article_status, art.effective_status);
+  // Time-aware status projection against asOfDate (e.g. 2027-01-01 flips 2027-01-01 articles to active!)
+  if (
+    asOfDate &&
+    artStatus !== 'repealed' &&
+    artStatus !== 'historical' &&
+    art.article_effective_date
+  ) {
+    artStatus = art.article_effective_date <= asOfDate ? 'active' : 'pending';
+  }
+  const effectiveStatus =
+    artStatus === 'active'
+      ? 'EFFECTIVE'
+      : artStatus === 'pending'
+        ? 'NOT_YET_EFFECTIVE'
+        : artStatus === 'repealed'
+          ? 'ABOLISHED'
+          : 'PENDING_CONFIRMATION';
   return {
     articleId: art.id,
     pcode: art.pcode,
@@ -608,7 +647,7 @@ function toCitation(art: RegulationArticleRecord): RegulationCitation {
     articleEffectiveDate: art.article_effective_date ?? null,
     articleEffectiveNote: art.article_effective_note ?? '',
     articleStatus: artStatus,
-    effectiveStatus: art.effective_status,
+    effectiveStatus,
     sourceType: 'NATIONAL_LAW',
   };
 }
@@ -617,10 +656,15 @@ export async function executeRegulationQuery(
   rawQuery: string,
   store: RegulationDataStore,
   env: WorkerEnv,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  options: RegulationQueryOptions = {}
 ): Promise<RegulationQueryResponse> {
   const startedAt = Date.now();
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = resolveAsOfDate(options.asOfDate);
+  const requestedMode: QueryMode =
+    options.queryMode === 'upcoming' || options.queryMode === 'compare'
+      ? options.queryMode
+      : 'current';
   const maxLen = Number(env.MAX_QUERY_LENGTH || '300');
   const retentionDays = Math.max(7, Number(env.QUERY_LOG_RETENTION_DAYS || '90'));
   const regulations = await store.getRegulations();
@@ -666,6 +710,8 @@ export async function executeRegulationQuery(
       queryLogId: logId,
       knowledgeBaseVersion: kbVersion,
       lastSyncedAt,
+      asOfDate: todayIso,
+      queryMode: requestedMode,
       responseTime,
       disclaimer: STANDARD_DISCLAIMER,
     };
@@ -722,6 +768,170 @@ export async function executeRegulationQuery(
   // LAYER 1: Intent Classification & Alias Expansion
   const aliases = await store.getAliases();
   const intent = analyzeQueryIntent(sanitized.value, aliases);
+
+  // =========================================================================
+  // DAY 6 TIME-AWARE REFORM HANDLER (queryMode = upcoming | compare, OR explicit 2027/新制/事前通報 query)
+  // Uses the SAME governed D1 articles & reforms — NEVER an ungoverned separate chatbot!
+  // =========================================================================
+  const asksAbout2027Reform =
+    requestedMode === 'upcoming' ||
+    requestedMode === 'compare' ||
+    /(?:2027|116年|明年元旦|元旦.*新|新制|即將施行|事前通報|作業前通報|新舊.*差異|新舊.*比較)/.test(
+      sanitized.value
+    );
+
+  if (asksAbout2027Reform && store.listReforms && !intent.explicitArticleNo) {
+    const allReforms = await store.listReforms({ year: 2027 });
+    if (allReforms.length > 0) {
+      const asksJan1Only = /元旦|1月1日|一月一日/.test(sanitized.value);
+      const asksCompare = requestedMode === 'compare' || /新舊|差異|比較|改變|不同/.test(sanitized.value);
+
+      let matchedReforms = allReforms.filter((r) => {
+        if (asksJan1Only && r.effective_date !== '2027-01-01') return false;
+        return true;
+      });
+
+      // Score reforms by relevance to the user's question if specific topic mentioned
+      const specificReformScores = matchedReforms.map((r) => {
+        const hay = `${r.title} ${r.topic} ${r.regulation_name} ${r.summary_json} ${r.target_articles_json} ${r.target_attachments_json}`;
+        let sc = 0;
+        if (/危險作業|事前通報|通報|風險評估|承攬/.test(sanitized.value) && r.id === 'REF-2027-HAZARD-NOTIFY') sc += 40;
+        if (/教育訓練|附表|業務主管|管理人員|時數/.test(sanitized.value) && r.id === 'REF-2027-TRAINING-TABLES') sc += 40;
+        if (/作業環境監測|化學物質|二氧化矽|暴露評估/.test(sanitized.value) && r.id === 'REF-2027-ENV-MONITORING') sc += 40;
+        if (/LOTO|上鎖|機械.*修|危害防止計畫|殘壓/.test(sanitized.value) && r.id === 'REF-2027-LOTO-PLAN') sc += 40;
+        if (/堆高機|車輛機械|駕駛座安全帶|引導人員/.test(sanitized.value) && r.id === 'REF-2027-VEHICLE-FORKLIFT') sc += 40;
+        if (/矽甲烷|四氫化矽|硝酸銨|有機過氧化物|熱媒油/.test(sanitized.value) && r.id === 'REF-2027-HIGH-HAZARD-CHEM') sc += 40;
+        if (/11-2|七月|7月|下半年/.test(sanitized.value) && r.id === 'REF-2027-CONSTRUCTION-11-2') sc += 40;
+        for (const kw of intent.keywords) {
+          if (kw.length >= 2 && hay.includes(kw)) sc += 6;
+        }
+        return { r, sc };
+      });
+
+      const topRefScore = Math.max(...specificReformScores.map((x) => x.sc), 0);
+      if (topRefScore >= 30) {
+        matchedReforms = specificReformScores
+          .filter((x) => x.sc >= topRefScore * 0.5)
+          .sort((a, b) => b.sc - a.sc)
+          .slice(0, 3)
+          .map((x) => x.r);
+      } else {
+        matchedReforms = matchedReforms.slice(0, 6);
+      }
+
+      // Fetch real verbatim D1 articles & attachments linked to these reforms
+      const reformCitations: RegulationCitation[] = [];
+      const seenArtIds = new Set<string>();
+      for (const rf of matchedReforms) {
+        const ids = JSON.parse(rf.target_article_ids_json || '[]') as string[];
+        for (const aid of ids.slice(0, 2)) {
+          if (seenArtIds.has(aid) || reformCitations.length >= 6) continue;
+          const art = await store.getArticleById(aid);
+          if (art) {
+            reformCitations.push(toCitation(art, todayIso));
+            seenArtIds.add(aid);
+          }
+        }
+      }
+
+      const linkedAttachments = store.listAttachments
+        ? (await store.listAttachments()).filter(
+            (att) =>
+              matchedReforms.some(
+                (rf) =>
+                  rf.pcode === att.pcode &&
+                  (att.effective_date === rf.effective_date ||
+                    (att.article_id && seenArtIds.has(att.article_id)))
+              )
+          )
+        : [];
+
+      const summaryLines: string[] = [];
+      summaryLines.push(
+        `【2027 職安新制查核（基準日 ${todayIso}，時區 Asia/Taipei；模式：${asksCompare ? '新舊比較' : '新制預告／查詢'}）】`
+      );
+      if (asksJan1Only) {
+        summaryLines.push('以下僅列出 2027-01-01 元旦施行項目（已排除 2027-07-01 分階段施行之《營造標準》第 11-2 條）：');
+      }
+
+      const conditions: string[] = [];
+      const safetyNotes: string[] = [];
+      for (const [idx, rf] of matchedReforms.entries()) {
+        const dyn = computeDynamicReformStatus(rf.effective_date, rf.is_phased === 1, todayIso);
+        const sum = JSON.parse(rf.summary_json || '{}') as {
+          whatChanged?: string;
+          differenceFromPast?: string;
+          whoIsImpacted?: string;
+          sitePreparation?: string[];
+        };
+        const artLabel = (JSON.parse(rf.target_articles_json || '[]') as string[]).join('、');
+        summaryLines.push(
+          `${idx + 1}. 《${rf.regulation_name}》${artLabel}【${dyn.label}｜施行日 ${rf.effective_date ?? '待確認'}】：${sum.whatChanged || rf.title}`
+        );
+        if (asksCompare) {
+          const diffInfo = computeOfficialTextDiff({
+            priorVersionStatus: rf.prior_version_status,
+            priorText: rf.prior_text,
+            newText: reformCitations.find((c) => c.pcode === rf.pcode)?.fullText || '',
+          });
+          summaryLines.push(`   ↳ 新舊差異說明：${sum.differenceFromPast || ''}（${diffInfo.notice}）`);
+        }
+        if (rf.scope_note) conditions.push(`${rf.regulation_name}：${rf.scope_note}`);
+        if (Array.isArray(sum.sitePreparation)) {
+          for (const item of sum.sitePreparation.slice(0, 2)) safetyNotes.push(item);
+        }
+      }
+
+      const highlights = buildVerifiedHighlights({
+        citations: reformCitations,
+        keyRequirements: [],
+        semanticTerms: intent.keywords.map((kw) => ({ term: kw, reason: `新制查詢關鍵詞「${kw}」` })),
+      });
+
+      return finalize(
+        {
+          status: 'answered',
+          answer: summaryLines.join('\n'),
+          answerMode: 'RULE_BASED_VERIFIED',
+          llmStatus: 'SKIPPED',
+          keyRequirements: [],
+          applicableConditions: conditions,
+          exceptions: [],
+          safetyNotes: [
+            ...Array.from(new Set(safetyNotes)).slice(0, 4),
+            '尚未達施行日之新制條文不得提前當作現行裁罰義務；附表未逐格解析者請直接點擊官方 PDF 連結核對。',
+          ],
+          citations: reformCitations,
+          attachments: linkedAttachments.slice(0, 8).map((a) => ({
+            id: a.id,
+            pcode: a.pcode,
+            articleNo: a.article_no_normalized ? `第 ${a.article_no_normalized} 條` : '',
+            title: a.title,
+            officialUrl: a.official_url,
+            effectiveDate: a.effective_date,
+            parseStatus: a.parse_status,
+            parseNote: a.parse_note,
+          })),
+          highlights,
+          clarificationOptions: [],
+          verificationStatus: 'VERIFIED_STRUCTURED',
+          verificationNotes: [
+            `已依 Asia/Taipei 基準日 ${todayIso} 動態判定施行狀態，所有條文均來自 D1 官方原文且絕不以 AI 捏造舊版差異或未解析附表數值。`,
+          ],
+          ragLayers: {
+            intentType: asksCompare ? 'FIELD_SCENARIO' : intent.intentType,
+            detectedTopic: '2027 職安新制',
+            workType: intent.workType,
+            equipmentName: intent.equipmentName,
+            prioritizedPcodes: Array.from(new Set(matchedReforms.map((r) => r.pcode))),
+            expandedRetrieval: false,
+          },
+        },
+        '2027 職安新制',
+        true
+      );
+    }
+  }
 
   // LAYER 2: Source Prioritization
   const sources = selectPrioritizedSources(intent);
@@ -793,12 +1003,35 @@ export async function executeRegulationQuery(
     }
 
     for (const art of exactArts) {
+      const artActiveAsOf = isArticleCurrentlyActive(art, todayIso);
+      const artStatus = normalizeArticleStatus(art.article_status, art.effective_status);
+
+      // Day 6 Section 5: If future amendment is pending as of todayIso, check if official PRIOR active version exists!
+      if (!artActiveAsOf && requestedMode === 'current' && store.getPriorVersionForArticle) {
+        const prior = await store.getPriorVersionForArticle(art.id, todayIso);
+        if (prior) {
+          const priorArtRecord: RegulationArticleRecord = {
+            ...art,
+            full_text: prior.full_text,
+            article_status: 'active',
+            effective_status: 'EFFECTIVE',
+            article_effective_date: prior.effective_from,
+            article_effective_note: `現行有效舊版本（${prior.version_label}）；新修正版本預定於 ${art.article_effective_date ?? '待確認'} 施行。`,
+          };
+          candidateArticleMap.set(art.id, priorArtRecord);
+          pinnedArticleIds.add(art.id);
+          nonActiveWarnings.push(
+            `版本提示：《${art.regulation_name}》${art.article_no} 已有新修正條文預定自 ${art.article_effective_date ?? '待確認'} 施行；依目前基準日 ${todayIso}，下方保留並提供現行有效之原版本（${prior.version_label}）。`
+          );
+          continue;
+        }
+      }
+
       candidateArticleMap.set(art.id, art);
       pinnedArticleIds.add(art.id);
-      const artStatus = normalizeArticleStatus(art.article_status, art.effective_status);
-      if (artStatus === 'pending' || (art.article_effective_date && art.article_effective_date > todayIso)) {
+      if (!artActiveAsOf && (artStatus === 'pending' || (art.article_effective_date && art.article_effective_date > todayIso))) {
         nonActiveWarnings.push(
-          `注意：《${art.regulation_name}》${art.article_no} 標示為「尚未生效」（預定施行日 ${art.article_effective_date ?? '待確認'}），不得當作現行已生效規定直接套用！`
+          `注意：《${art.regulation_name}》${art.article_no} 標示為「尚未生效」（預定施行日 ${art.article_effective_date ?? '待確認'}，查詢基準日 ${todayIso}），不得當作現行已生效規定直接套用！`
         );
       } else if (artStatus === 'repealed') {
         nonActiveWarnings.push(
@@ -811,8 +1044,9 @@ export async function executeRegulationQuery(
       }
     }
 
-    if (exactArts.every((a) => !isArticleCurrentlyActive(a, todayIso))) {
-      const previewCitations = exactArts.map(toCitation);
+    const resolvedExactArts = Array.from(candidateArticleMap.values());
+    if (resolvedExactArts.every((a) => !isArticleCurrentlyActive(a, todayIso))) {
+      const previewCitations = resolvedExactArts.map((a) => toCitation(a, todayIso));
       const previewHighlights = buildVerifiedHighlights({
         citations: previewCitations,
         keyRequirements: [],
@@ -825,7 +1059,7 @@ export async function executeRegulationQuery(
           answerMode: 'RULE_BASED_VERIFIED',
           llmStatus: 'SKIPPED',
           keyRequirements: [],
-          applicableConditions: ['本條文目前非現行有效狀態（尚未生效、已刪除或待確認），不得作為現行法規裁罰基準。'],
+          applicableConditions: ['本條文於查詢基準日非現行有效狀態（尚未生效、已刪除或待確認），不得作為現行法規裁罰基準。'],
           exceptions: [],
           safetyNotes: ['請核對全國法規資料庫最新公告，現行現場作業應以目前生效版本為準。'],
           citations: previewCitations,
@@ -1016,8 +1250,26 @@ export async function executeRegulationQuery(
     }
   }
 
-  const citations = selectedArticles.map(toCitation);
+  const citations = selectedArticles.map((a) => toCitation(a, todayIso));
   const activeCitations = citations.filter((c) => c.articleStatus === 'active');
+
+  // Attach any official MOJ PDF attachments linked to cited articles (never letting AI invent table cells!)
+  const citedAttachmentList = store.listAttachments
+    ? (await store.listAttachments()).filter((att) =>
+        activeCitations.some(
+          (c) =>
+            c.pcode === att.pcode &&
+            (att.article_id === c.articleId ||
+              (att.article_no_normalized === '' && c.fullText.includes('附表')))
+        )
+      )
+    : [];
+  const attachmentNotice =
+    citedAttachmentList.length > 0
+      ? [
+          `檢索條文涉及 ${citedAttachmentList.length} 份官方附表（如訓練時數表或人員配置表），系統已提供全國法規資料庫官方 PDF 連結；附表細項尚未逐格結構化解析，請直接開啟官方 PDF 核對，系統絕不以 AI 自行推估附表數值。`,
+        ]
+      : [];
 
   if (keyRequirements.length === 0 && activeCitations.length === 0) {
     return finalize(
@@ -1126,8 +1378,18 @@ export async function executeRegulationQuery(
       keyRequirements,
       applicableConditions,
       exceptions,
-      safetyNotes: [...defaultSafetyNotes, ...aliasNotes],
+      safetyNotes: [...defaultSafetyNotes, ...aliasNotes, ...attachmentNotice],
       citations,
+      attachments: citedAttachmentList.slice(0, 6).map((a) => ({
+        id: a.id,
+        pcode: a.pcode,
+        articleNo: a.article_no_normalized ? `第 ${a.article_no_normalized} 條` : '',
+        title: a.title,
+        officialUrl: a.official_url,
+        effectiveDate: a.effective_date,
+        parseStatus: a.parse_status,
+        parseNote: a.parse_note,
+      })),
       highlights,
       clarificationOptions: [],
       verificationStatus: verification.verificationStatus,

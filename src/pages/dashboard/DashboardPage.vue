@@ -41,7 +41,7 @@
             @keyup.enter="goRegulationSearch(quickRegQuery)"
           />
         </div>
-        <div class="col-auto">
+        <div class="col-auto row items-center q-gutter-xs">
           <q-btn
             unelevated
             dense
@@ -50,6 +50,15 @@
             label="快查"
             class="q-px-md"
             @click="goRegulationSearch(quickRegQuery)"
+          />
+          <q-btn
+            outline
+            dense
+            color="amber-10"
+            icon="new_releases"
+            label="2027 職安新制"
+            class="q-px-sm"
+            to="/regulations?tab=reforms"
           />
         </div>
         <div class="col-12 col-xl-auto row items-center q-gutter-xs">

@@ -28,3 +28,27 @@
 - [x] 自動化測試：`npm run test` 共 **8 份測試檔、75 / 75 項全數通過**（含 54 題基準集 100%、Day 5 P0 7 項、Phase 4/5 5 項與 Day 1~4 既有測試零回歸）
 - [x] 本機與遠端 D1 Migration（`0005`～`0009`）全數套用成功並完成線上 Cloudflare Worker 部署與實測
 - [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
+## Day 6：法規知識庫擴充補強與「2027 職安新制」專區
+- [x] **官方附表抽取與《勞工作業環境監測實施辦法》專區補充**（`worker/scripts/extract-day6-attachments-and-reforms.mjs` + Migration `0010`）：
+  - 由 MOJ 官方 XML 解析出 **51 件官方 PDF 附表連結**（`N0060009` 4 件、`N0060010` 33 件含附表一～十五、`N0060027` 4 件含附表一～三、`N0060033` 10 件含附表一～七），全部誠實標註 `OFFICIAL_PDF_LINK_ONLY` 並關聯對應條文與個別施行日期。
+  - 補充匯入《勞工作業環境監測實施辦法》（`N0060033`）於 `2027-01-01` 施行的 6 條修正條文（第 6、10、11、13、16、21 條），明確標示為 `SUPPLEMENTAL_2027_ONLY`（不宣稱提供一般全法問答）。
+- [x] **D1 結構擴充與版本感知（Migration `0010_day6_reforms_attachments_and_history.sql`）**：
+  - 新增 `regulation_attachments`、`regulation_article_prior_versions`（支援官方歷史舊版掛載與回退）、`regulation_reforms` 三張資料表，不複製第二套不一致知識庫。
+- [x] **「2027 職安新制」專區（第 4 頁籤 + Dashboard 快捷入口）**：
+  - 收錄 7 項正式新制主題：6 項 `2027-01-01` 元旦新制（設施規則第 21-3 條危險作業風險評估及事前通報、第 57 條斷電上鎖／復電作業計畫、第 116 條堆高機／車輛機械安全、第 185-1～185-4 條高危害化學品管線隔離、教育訓練規則第 3～5 條附表一～三、作業環境監測實施辦法擴大 13 種化學物質及結晶型游離二氧化矽認證實驗室監測），並將《營造安全衛生設施標準》第 11-2 條（`2027-07-01`）獨立標示為分階段施行，絕不誤歸類為元旦新制。
+  - 動態生效狀態（`UPCOMING` / `EFFECTIVE` / `PHASED` / `PENDING_CONFIRMATION`）完全依 `Asia/Taipei` 時區即時計算，支援切換模擬基準日（`2026-12-31`、`2027-01-01`、`2027-07-01`）。
+  - 實作 `ReformDiffViewer.vue`（桌面左右並排／窄螢幕上下排列，淡綠新增、淡紅刪除線、淡橘修正），當缺乏官方歷史舊文時明確提示「尚無可比較官方舊版」，絕不由 AI 捏造差異。
+  - 實作 6 面向結構化修法摘要（區分法定義務／主管機關指引／系統實務建議＋MOL 102791／OSHA 221497 官方來源）、互動式自主準備清單（附非合規開工聲明）與「詢問新制」（直接複用既有治理 RAG 流程）。
+- [x] **時間與版本感知 RAG 與最長法規名稱比對修正**：
+  - `POST /api/regulations/query` 支援 `asOfDate` 與 `queryMode`（`current` / `upcoming` / `compare`），查詢未來生效條文時於 `current` 模式下優先回退既有官方有效舊版，無舊版則明確標示尚未生效。
+  - 新增 `GET /api/reforms` 與 `GET /api/kb/attachments`。
+  - 修正法規名稱比對改為最長優先，消除「職業安全衛生法施行細則」誤同時命中母法 `N0060001` 的問題。
+
+## Day 6 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **10 份測試檔、112 / 112 項全數通過**（含 54 題基準集 100%、Day 6 擴充三法規 30 題專屬測試 `day6-expansion-30cases.spec.ts`、Day 6 2027 新制與跨日期模擬 7 項測試 `day6-2027-reforms-and-time.spec.ts`、Day 1~5 零回歸）
+- [x] 本機與遠端 D1 Migration `0010` 套用成功（72 queries, 222 rows written），並部署 Cloudflare Worker（Version `bf0f8cb4-a697-4f03-be13-486fbbd354e9`）
+- [x] 正式環境 API 實測通過：驗證 `2026-12-31` → `2027-01-01` → `2027-07-01` 動態狀態切換、`N0060009-21-3` 於 `2026-12-31` 正確隔離而在 `2027-01-01` 啟用完整 OpenAI `gpt-4o-mini` 回答、`N0060010` 33 件官方 PDF 附表回傳無誤
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過

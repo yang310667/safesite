@@ -1,11 +1,14 @@
 import type {
+  ArticlePriorVersionRecord,
   D1DatabaseLike,
   NormalizedReviewStatus,
   QueryFeedbackType,
   QueryLogRecord,
   RegulationAliasRecord,
   RegulationArticleRecord,
+  RegulationAttachmentRecord,
   RegulationRecord,
+  RegulationReformRecord,
   RegulationUpdateDiffRecord,
   RegulationVersionRecord,
   SafetyRequirementRecord,
@@ -164,6 +167,10 @@ export interface RegulationDataStore {
   ): Promise<boolean>;
   listRecentQueryLogs?(limit?: number): Promise<QueryLogRecord[]>;
   purgeExpiredQueryLogs?(): Promise<number>;
+  // Day 6 Attachments, Prior Versions & Reform Hub
+  listAttachments?(params?: { pcode?: string; articleNo?: string }): Promise<RegulationAttachmentRecord[]>;
+  listReforms?(params?: { year?: number; topic?: string; q?: string }): Promise<RegulationReformRecord[]>;
+  getPriorVersionForArticle?(articleId: string, asOfDate: string): Promise<ArticlePriorVersionRecord | null>;
 }
 
 export class D1RegulationRepository implements RegulationDataStore {
@@ -997,5 +1004,76 @@ export class D1RegulationRepository implements RegulationDataStore {
       .bind(now)
       .run();
     return res.meta?.changes ?? 0;
+  }
+
+  async listAttachments(params?: {
+    pcode?: string;
+    articleNo?: string;
+  }): Promise<RegulationAttachmentRecord[]> {
+    const conditions: string[] = [];
+    const bindings: string[] = [];
+    let idx = 1;
+    if (params?.pcode) {
+      conditions.push(`pcode = ?${idx++}`);
+      bindings.push(params.pcode);
+    }
+    if (params?.articleNo) {
+      conditions.push(`article_no_normalized = ?${idx++}`);
+      bindings.push(params.articleNo.replace(/[^0-9-]/g, ''));
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const res = await this.db
+      .prepare(`SELECT * FROM regulation_attachments ${where} ORDER BY pcode ASC, id ASC`)
+      .bind(...bindings)
+      .all<RegulationAttachmentRecord>();
+    return res.results ?? [];
+  }
+
+  async listReforms(params?: {
+    year?: number;
+    topic?: string;
+    q?: string;
+  }): Promise<RegulationReformRecord[]> {
+    const conditions: string[] = [];
+    const bindings: (string | number)[] = [];
+    let idx = 1;
+    if (params?.year) {
+      conditions.push(`reform_year = ?${idx++}`);
+      bindings.push(params.year);
+    }
+    if (params?.topic) {
+      conditions.push(`topic = ?${idx++}`);
+      bindings.push(params.topic);
+    }
+    if (params?.q) {
+      conditions.push(
+        `(title LIKE ?${idx} OR regulation_name LIKE ?${idx} OR topic LIKE ?${idx} OR summary_json LIKE ?${idx} OR target_articles_json LIKE ?${idx})`
+      );
+      bindings.push(`%${params.q}%`);
+      idx += 1;
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const res = await this.db
+      .prepare(`SELECT * FROM regulation_reforms ${where} ORDER BY effective_date ASC, id ASC`)
+      .bind(...bindings)
+      .all<RegulationReformRecord>();
+    return res.results ?? [];
+  }
+
+  async getPriorVersionForArticle(
+    articleId: string,
+    asOfDate: string
+  ): Promise<ArticlePriorVersionRecord | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT * FROM regulation_article_prior_versions
+         WHERE article_id = ?1
+           AND (effective_from IS NULL OR effective_from <= ?2)
+           AND (effective_until IS NULL OR effective_until >= ?2)
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .bind(articleId, asOfDate)
+      .first<ArticlePriorVersionRecord>();
+    return row ?? null;
   }
 }
