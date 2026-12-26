@@ -10,6 +10,7 @@ import {
 import { PRIORITY_TOPICS, VERIFICATION_TIER_LABELS } from './constants';
 import { buildCorsHeaders, checkRateLimit, verifyAdminAuth } from './security';
 import { D1RegulationRepository } from './repositories/regulationRepository';
+import { D1RiskAssessmentRepository } from './repositories/riskAssessmentRepository';
 import { executeRegulationQuery } from './services/regulationQueryPipeline';
 import { buildVerifiedHighlights } from './services/semanticHighlighter';
 import {
@@ -688,6 +689,96 @@ export default {
           queryMode,
         });
         return jsonResponse(result, result.status === 'error' ? 400 : 200, corsHeaders);
+      }
+
+      // 9b. Day 7.5 Risk Matrix Assessment & Case Records (Read-only D1 Demo API; anonymous writes strictly blocked!)
+      if (pathname.startsWith('/api/risk/')) {
+        if (request.method !== 'GET') {
+          return jsonResponse(
+            {
+              ok: false,
+              error: '正式 D1 風險評估資料庫僅供公開唯讀查閱（Demo 資料）；禁止匿名寫入。前端新增、編輯與複評操作將安全隔離於瀏覽器本機 Demo 沙盒。',
+            },
+            403,
+            corsHeaders
+          );
+        }
+
+        const riskRepo = new D1RiskAssessmentRepository(env.DB);
+
+        if (pathname === '/api/risk/overview') {
+          const [config, cases, hazards, controls, assessments] = await Promise.all([
+            riskRepo.getDefaultMatrixConfig(),
+            riskRepo.listCases(),
+            riskRepo.listHazards(),
+            riskRepo.listControls(),
+            riskRepo.listAssessments(),
+          ]);
+
+          return jsonResponse(
+            {
+              isDemoData: true,
+              readOnlyD1: true,
+              disclaimer:
+                '本風險評估模組採用可調整之 5×5 示範評估方法（RM-DEMO-v1.0），非國家法規強制標準；目前預載資料皆為虛構 Demo／模擬資料，公開網站對 D1 僅供唯讀查閱。',
+              matrixConfig: config
+                ? {
+                    id: config.id,
+                    version: config.version,
+                    name: config.name,
+                    description: config.description,
+                    isDemoMethod: config.is_demo_method === 1,
+                    thresholds: JSON.parse(config.thresholds_json),
+                    likelihoodScale: JSON.parse(config.likelihood_scale_json),
+                    severityScale: JSON.parse(config.severity_scale_json),
+                  }
+                : null,
+              cases,
+              hazards,
+              controls,
+              assessments,
+            },
+            200,
+            corsHeaders
+          );
+        }
+
+        if (pathname === '/api/risk/cases') {
+          const zoneId = (url.searchParams.get('zoneId') || '').trim() || undefined;
+          const contractorId = (url.searchParams.get('contractorId') || '').trim() || undefined;
+          const status = (url.searchParams.get('status') || '').trim() || undefined;
+          const q = (url.searchParams.get('q') || '').trim() || undefined;
+          const cases = await riskRepo.listCases({ zoneId, contractorId, status, q });
+          return jsonResponse({ isDemoData: true, total: cases.length, cases }, 200, corsHeaders);
+        }
+
+        const caseMatch = pathname.match(/^\/api\/risk\/cases\/([A-Za-z0-9-]+)$/);
+        if (caseMatch) {
+          const c = await riskRepo.getCaseById(caseMatch[1]);
+          if (!c) {
+            return jsonResponse({ error: '查無此風險評估案件' }, 404, corsHeaders);
+          }
+          const [hazards, controls, assessments] = await Promise.all([
+            riskRepo.listHazards(c.id),
+            riskRepo.listControls(c.id),
+            riskRepo.listAssessments(c.id),
+          ]);
+          return jsonResponse(
+            { isDemoData: true, case: c, hazards, controls, assessments },
+            200,
+            corsHeaders
+          );
+        }
+
+        if (pathname === '/api/risk/assessments') {
+          const caseId = (url.searchParams.get('caseId') || '').trim() || undefined;
+          const assessments = await riskRepo.listAssessments(caseId);
+          return jsonResponse(
+            { isDemoData: true, total: assessments.length, assessments },
+            200,
+            corsHeaders
+          );
+        }
       }
 
       // 9. POST /api/regulations/feedback (4-category anonymous feedback)

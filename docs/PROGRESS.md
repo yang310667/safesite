@@ -76,3 +76,22 @@
 - [x] 自動化測試：`npm run test` 共 **11 份測試檔、127 / 127 項全數通過**（含 Day 7 12 道必測情境＋3 項加測 `tests/day7-precision-regression.spec.ts`、54 題基準集 100%、Day 1~6 全數零回歸）
 - [x] 已先執行遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0011`（49 queries, 129 rows written, 1.61 MB），並部署 Cloudflare Worker（Version `7d7ca621-31db-414f-bc13-2e5f054aac8c`）
 - [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
+## Day 7.5：風險矩陣評估與案件紀錄（Risk Assessment Management）
+- [x] **D1 結構與可重複 Demo Seed（Migration `0012_day75_risk_assessment.sql`）**：
+  - 非破壞性新增 5 張資料表：`risk_matrix_configs`、`risk_cases`、`risk_hazards`、`risk_assessments`、`risk_controls`（保留 `project_id`, `zone_id`, `contractor_id`, `created_by`, `updated_by` 供 Day 8 RBAC 擴充）。
+  - 透過可重複腳本 `worker/scripts/seed-day75-risk-assessment.mjs` 預先匯入 **12 筆完整工地風險情境案件**（高處施工架、大型機具吊掛、易踏穿屋頂、局限空間、臨時用電、動火電焊、深開挖、化學品搬運、堆高機、高溫戶外、物料搬運、一般設備巡檢）、24 項作業步驟危害、35 項五層控制措施與 **25 筆跨近 4 週之不可覆蓋歷史評估版本**，皆明確標記 `is_demo_data = 1`。
+- [x] **Cloudflare Worker 唯讀公開 API ＋ 瀏覽器本機 Demo 沙盒隔離**：
+  - 新增 `GET /api/risk/overview`、`/api/risk/cases`、`/api/risk/cases/:id`、`/api/risk/assessments` 供唯讀查閱；所有匿名寫入（`POST/PUT/PATCH/DELETE /api/risk/*`）強制回傳 `403` 保護正式 D1。
+  - 前端依嚴格分層（`riskAssessmentRepository` → `riskAssessmentService` → `riskAssessmentStore`）提供獨立瀏覽器 Demo 沙盒（`safesite_risk_demo_sandbox_v1`）與二次確認「重置 Demo 沙盒」。
+- [x] **三大業務分頁與互動式 5×5 風險矩陣**：
+  - 側邊欄「事前預防」新增「風險評估管理」，同步提升深藍側邊欄文字與群組標題對比度。
+  - **風險評估總覽**：4 張動態 KPI、互動式 5×5 熱圖（`R = L × S`，支援改善前／已驗證改善後切換、點擊矩陣格篩選案件、未複評案件獨立警示絕不計入降險）、ECharts 分布長條圖與改善前後比較圖、高風險案件優先表。
+  - **案件紀錄**：13 欄位搜尋篩選列表、7 區段完整新增／編輯表單（多危害＋五層控制措施＋新增 V+1 人工重評，絕不依措施數量自動降分）、案件詳情頁改善前後對比與「查詢相關工安法規」一鍵連動既有 AI 法規快查。
+  - **矩陣紀錄**：近 4 週風險趨勢圖、歷次評估分布圖、各案件改善前後分數比較表、不可覆蓋歷史時間軸與獨立「新增複評版本 (V+1)」。
+
+## Day 7.5 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **12 份測試檔、134 / 134 項全數通過**（含 Day 7.5 7 項核心驗證 `tests/day75-risk-assessment.spec.ts`、Day 7 15 項、54 題基準集 100%、Day 1~7 全數零回歸）
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過

@@ -1,7 +1,7 @@
 # SafeSite — 智慧工地安全管理平台
 
-> **Day 1 ~ Day 7 整合版本**  
-> 以 **AI 工安法規快查、官方法規知識庫治理與 2027 職安新制專區（Cloudflare Workers + D1）** 作為核心能力，收錄 **6 部完整台灣官方職安法規（861 條）＋《勞工作業環境監測實施辦法》2027-01-01 專區補充 6 條（合計 867 條）＋ 6 筆官方歷史版本原文（SHA-256 雜湊）＋ 51 件官方 PDF 附表（其中 8 份優先附表已結構化為 20 筆可檢索規範列）**，具備 4 模式時間與版本感知 RAG（`現行／預告／比較／指定日期`）、跨法規引用時效驗證、`Asia/Taipei` 動態生效狀態與真實官方新舊逐段對照。
+> **Day 1 ~ Day 7.5 整合版本**  
+> 以 **AI 工安法規快查、官方法規知識庫治理、2027 職安新制專區與 5×5 工地風險矩陣評估管理（Cloudflare Workers + D1）** 作為核心能力，收錄 **6 部完整台灣官方職安法規（861 條）＋《勞工作業環境監測實施辦法》2027 補充 6 條（合計 867 條）＋ 6 筆官方歷史版本＋ 51 件官方 PDF 附表（8 份優先附表已結構化為 20 筆）＋ 12 筆風險評估示範案件與 25 筆不可覆蓋歷史矩陣版本**。
 
 ---
 
@@ -10,7 +10,7 @@
 - **業務資料持久化（既有模組）**：`LocalStorage`（Schema v2 無損遷移）+ `IndexedDB`（現場照片儲存）
 - **法規快查、版本治理與 2027 新制後端（獨立 Cloudflare Worker）**：
   - `worker/`：Cloudflare Workers + TypeScript + Cron Trigger (`0 2 * * 1`)
-  - 資料庫：Cloudflare D1（11 張資料表，Migration `0001`～`0011`：`regulations`, `regulation_articles`, `safety_requirements`, `regulation_aliases`, `query_logs`, `regulation_versions`, `regulation_update_diffs`, `regulation_attachments`, `regulation_article_prior_versions`, `regulation_reforms`, `regulation_schedule_entries`）
+  - 資料庫：Cloudflare D1（16 張資料表，Migration `0001`～`0012`：法規與版本治理 11 表＋風險矩陣評估 5 表 `risk_matrix_configs`, `risk_cases`, `risk_hazards`, `risk_assessments`, `risk_controls`）
   - 法規與官方附表匯入：`worker/scripts/import-moj-regulations.mjs`、`worker/scripts/extract-day6-attachments-and-reforms.mjs` 與 `worker/scripts/check-moj-updates.mjs` 從政府資料開放平臺（`data.gov.tw` 18289／18290）逐字匯入官方 XML 原文與 PDF 附表連結，區分**法規修正日與個別條文／附表生效日**，自動辨識已刪除條文（`repealed`）與部分延後施行條文（`pending`）。
   - **時間與版本感知分層 RAG + 完整性驗證 + 智慧標記**：
     1. 支援 `asOfDate`（預設 `Asia/Taipei` 當日）與 `queryMode`（`current` 現行法規／`upcoming` 預告新制／`compare` 新舊比較），隔離未生效新條文、保留舊版本回退能力，並嚴格區分 `2027-01-01` 元旦新制與 `2027-07-01` 分階段施行條文。
@@ -33,7 +33,7 @@ npm run dev
 cd worker
 npm install
 
-# 依序套用 0001 ~ 0011 D1 Migration 至本機 SQLite D1
+# 依序套用 0001 ~ 0012 D1 Migration 至本機 SQLite D1
 for m in migrations/00*.sql; do
   npx wrangler d1 execute safesite-regulations --local --file="$m" --yes
 done
@@ -42,7 +42,7 @@ done
 npm run dev
 ```
 
-### 3. 品質檢查與自動化測試（11 份測試檔，127 項測試＋54 題準確率基準集）
+### 3. 品質檢查與自動化測試（12 份測試檔，134 項測試＋54 題準確率基準集）
 ```bash
 npm run typecheck
 npm run lint

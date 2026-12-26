@@ -86,7 +86,7 @@
       </q-scroll-area>
 
       <div class="ss-sidebar-footer q-pa-md">
-        <div class="text-caption ss-footer-title">SafeSite Day 7（官方法規 RAG）</div>
+        <div class="text-caption ss-footer-title">SafeSite Day 7.5（法規＋風險矩陣）</div>
         <div class="text-caption ss-footer-sub" style="font-size: 11px">
           {{ kbFooterSummary }}
         </div>
@@ -457,6 +457,12 @@ const visibleGroups = computed<MenuGroup[]>(() => {
           badgeColor: 'amber-9',
           roles: ALL_ROLES,
         },
+        {
+          label: '風險評估管理',
+          icon: 'grid_view',
+          to: '/risk-assessment',
+          roles: ALL_ROLES,
+        },
       ],
     },
     {
@@ -518,7 +524,6 @@ const visiblePlannedItems = computed<MenuItem[]>(() => {
     { label: 'PIP 資訊保護', icon: 'verified_user', to: '/pip', planned: 'P1', roles: ALL_ROLES },
     { label: '緊急應變與事件通報', icon: 'emergency', to: '/emergency', planned: 'P1', roles: ALL_ROLES },
     { label: '智慧監控中心', icon: 'videocam', to: '/monitoring', planned: 'P2', roles: NON_CONTRACTOR_ROLES },
-    { label: 'AI 風險評估助手', icon: 'psychology', to: '/risk-assessment', planned: 'P2', roles: ALL_ROLES },
   ];
   return items.filter((it) => it.roles.includes(auth.activeRole));
 });
@@ -557,35 +562,40 @@ function onRoleChange(role: Role) {
   height: calc(100vh - 124px);
 }
 .ss-brand-sub {
-  color: #cbd5e1;
+  color: #e2e8f0;
 }
 .ss-group-header {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: #94a3b8;
+  color: #cbd5e1;
   padding: 12px 10px 4px;
 }
 .ss-nav-item {
   border-radius: 6px;
-  color: #e2e8f0;
+  color: #f8fafc;
   min-height: 38px;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .ss-nav-item :deep(.q-icon) {
-  color: #cbd5e1;
+  color: #e2e8f0;
+}
+.ss-nav-item :deep(.q-item__label) {
+  color: #f8fafc;
+  font-weight: 500;
 }
 .ss-nav-item:hover {
   background-color: var(--ss-sidebar-hover);
   color: #ffffff;
 }
-.ss-nav-item:hover :deep(.q-icon) {
+.ss-nav-item:hover :deep(.q-icon),
+.ss-nav-item:hover :deep(.q-item__label) {
   color: #ffffff;
 }
 .ss-nav-active {
   background-color: var(--ss-sidebar-active) !important;
   color: #ffffff !important;
-  font-weight: 600;
+  font-weight: 700;
   box-shadow: inset 3px 0 0 #2dd4bf;
 }
 .ss-nav-active :deep(.q-icon) {
@@ -595,15 +605,15 @@ function onRoleChange(role: Role) {
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(148, 163, 184, 0.28);
-  color: #f1f5f9;
+  background: rgba(148, 163, 184, 0.34);
+  color: #ffffff;
 }
 .ss-footer-title {
-  color: #e2e8f0;
-  font-weight: 500;
+  color: #f8fafc;
+  font-weight: 600;
 }
 .ss-footer-sub {
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 .ss-sidebar-footer {
   border-top: 1px solid rgba(255, 255, 255, 0.1);

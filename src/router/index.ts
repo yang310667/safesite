@@ -84,8 +84,8 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'risk-assessment',
         name: 'risk-assessment',
-        component: () => import('@/pages/risk-assessment/RiskAssessmentPlannedPage.vue'),
-        meta: { title: 'AI 風險評估助手' },
+        component: () => import('@/pages/risk-assessment/RiskAssessmentPage.vue'),
+        meta: { title: '風險評估管理' },
       },
       {
         path: 'reports',
