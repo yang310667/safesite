@@ -425,6 +425,143 @@ export interface AdminVersionsResponse {
   }>;
 }
 
+export interface EvalCategoryStat {
+  category: string;
+  total: number;
+  passed: number;
+  failed: number;
+  needsReview: number;
+  passRate: number;
+  avgScore: number;
+  citationAccuracyRate: number;
+  numericAccuracyRate: number | null;
+  criticalFailures: number;
+}
+
+export interface EvalCaseItem {
+  id: string;
+  bankVersion: string;
+  category: string;
+  questionType: string;
+  question: string;
+  asOfDate: string;
+  queryMode: QueryMode;
+  expectedStatus: string;
+  expectedArticleStatus: string;
+  officialAnswer: string;
+  requiredCitations: Array<{ pcode: string; articleNo: string }>;
+  requiredNumbers: Array<{ value: string; unit: string; operator: string }>;
+  requiredConditions: string[];
+  requiredExceptions: string[];
+  officialSourceUrl: string;
+  difficulty: 'EASY' | 'MEDIUM' | 'HARD';
+  reviewStatus: 'MOJ_OFFICIAL_VERIFIED' | 'PENDING_HUMAN_REVIEW' | 'EHS_HUMAN_VERIFIED';
+  isQuickRegression: boolean;
+}
+
+export interface EvalRunItem {
+  id: string;
+  runLabel: string;
+  scope: 'SINGLE' | 'CATEGORY' | 'QUICK_REGRESSION' | 'FULL_BANK';
+  llmModel: string;
+  promptVersion: string;
+  kbVersion: string;
+  retrievalStrategyVersion: string;
+  evalBankVersion: string;
+  totalCases: number;
+  passedCases: number;
+  failedCases: number;
+  needsReviewCases: number;
+  passRate: number;
+  avgScore: number;
+  citationAccuracyRate: number;
+  numericAccuracyRate: number;
+  criticalFailureCount: number;
+  avgResponseMs: number;
+  p95ResponseMs: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  isSimulated: boolean;
+  status: string;
+  startedAt: string;
+  completedAt: string;
+  notes: string;
+}
+
+export interface EvalResultDetailItem {
+  id: string;
+  runId: string;
+  caseId: string;
+  category: string;
+  question: string;
+  asOfDate: string;
+  queryMode?: QueryMode;
+  actualStatus: string;
+  actualAnswer: string;
+  actualAnswerMode: string;
+  actualCitations: string[];
+  dimensionScores: {
+    citation: number | null;
+    numeric: number | null;
+    conditions: number | null;
+    version: number;
+    clarity: number;
+  };
+  normalizedWeights: {
+    citation: number;
+    numeric: number;
+    conditions: number;
+    version: number;
+    clarity: number;
+  };
+  totalScore: number;
+  citationPassed: boolean;
+  numericPassed: boolean;
+  numericApplicable: boolean;
+  criticalFailures: Array<{ code: string; label: string; detail: string }>;
+  outcome: 'PASS' | 'FAIL' | 'NEEDS_HUMAN_REVIEW';
+  failureReasons: string[];
+  improvementSuggestion: string;
+  responseTimeMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  evaluatedAt: string;
+  officialAnswer?: string;
+  officialSourceUrl?: string;
+  requiredCitations?: Array<{ pcode: string; articleNo: string }>;
+  requiredNumbers?: Array<{ value: string; unit: string; operator: string }>;
+  requiredConditions?: string[];
+  requiredExceptions?: string[];
+  difficulty?: string;
+  questionType?: string;
+  caseReviewStatus?: string;
+}
+
+export interface EvalOverviewResponse {
+  adminAuthConfigured: boolean;
+  llmConfigured: boolean;
+  llmModel: string;
+  bankSummary: {
+    bankVersion: string;
+    totalCases: number;
+    quickRegressionCases: number;
+    categories: Array<{ category: string; totalCases: number; quickCases: number }>;
+    reviewStatusCounts: Record<string, number>;
+  };
+  costEstimates: {
+    model: string;
+    quickRegression15Usd: number;
+    fullBank60Usd: number;
+    note: string;
+  };
+  realRuns: EvalRunItem[];
+  simulatedRuns: EvalRunItem[];
+  latestRealRun: EvalRunItem | null;
+  latestRealCategoryStats: EvalCategoryStat[];
+  latestSimulatedRun: EvalRunItem | null;
+  latestSimulatedCategoryStats: EvalCategoryStat[];
+}
+
 const REQUEST_TIMEOUT_MS = 18000;
 
 export function getRegulationApiBaseUrl(): string {
@@ -751,5 +888,73 @@ export const regulationApiService = {
         headers: adminHeaders(adminToken),
       }
     );
+  },
+
+  // =========================================================================
+  // Day 9 AI OSH QA Evaluation API (Public Read-Only + Admin-Protected Execute)
+  // =========================================================================
+  async getEvalOverview(): Promise<EvalOverviewResponse> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    return fetchJsonWithTimeout<EvalOverviewResponse>(`${base}/api/eval/overview`);
+  },
+
+  async getEvalCases(params?: {
+    category?: string;
+    difficulty?: string;
+    quickOnly?: boolean;
+  }): Promise<{ total: number; cases: EvalCaseItem[] }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    const qs = new URLSearchParams();
+    if (params?.category) qs.set('category', params.category);
+    if (params?.difficulty) qs.set('difficulty', params.difficulty);
+    if (params?.quickOnly) qs.set('quickOnly', 'true');
+    return fetchJsonWithTimeout(`${base}/api/eval/cases?${qs.toString()}`);
+  },
+
+  async getEvalRunDetail(runId: string): Promise<{
+    run: EvalRunItem;
+    categoryStats: EvalCategoryStat[];
+    results: EvalResultDetailItem[];
+  }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    return fetchJsonWithTimeout(`${base}/api/eval/runs/${encodeURIComponent(runId)}`);
+  },
+
+  async executeEvalRun(
+    adminToken: string,
+    payload: {
+      scope: 'SINGLE' | 'CATEGORY' | 'QUICK_REGRESSION' | 'FULL_BANK';
+      caseId?: string;
+      category?: string;
+      runLabel?: string;
+      batchOffset?: number;
+      batchLimit?: number;
+    }
+  ): Promise<{ ok: boolean; run: EvalRunItem; results: EvalResultDetailItem[] }> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定法規查詢後端網址。');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90000);
+    try {
+      const resp = await fetch(`${base}/api/eval/runs/execute`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...adminHeaders(adminToken),
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = (await resp.json()) as { ok: boolean; error?: string; run: EvalRunItem; results: EvalResultDetailItem[] };
+      if (!resp.ok) {
+        throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      return data;
+    } finally {
+      clearTimeout(timer);
+    }
   },
 };

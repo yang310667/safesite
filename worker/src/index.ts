@@ -11,6 +11,8 @@ import { PRIORITY_TOPICS, VERIFICATION_TIER_LABELS } from './constants';
 import { buildCorsHeaders, checkRateLimit, verifyAdminAuth } from './security';
 import { D1RegulationRepository } from './repositories/regulationRepository';
 import { D1RiskAssessmentRepository } from './repositories/riskAssessmentRepository';
+import { D1AiEvalRepository } from './repositories/aiEvalRepository';
+import { executeEvalBatch, type SingleEvalResult } from './services/aiEvalEngine';
 import { executeRegulationQuery } from './services/regulationQueryPipeline';
 import { buildVerifiedHighlights } from './services/semanticHighlighter';
 import {
@@ -48,6 +50,37 @@ const VALID_OPERATORS = new Set<SafetyRequirementRecord['operator']>([
   'RANGE',
   'REQUIREMENT',
 ]);
+
+function buildCategoryStats(results: SingleEvalResult[]) {
+  const byCat = new Map<string, SingleEvalResult[]>();
+  for (const r of results) {
+    const arr = byCat.get(r.category) ?? [];
+    arr.push(r);
+    byCat.set(r.category, arr);
+  }
+  return Array.from(byCat.entries()).map(([category, list]) => {
+    const total = list.length;
+    const passed = list.filter((x) => x.outcome === 'PASS').length;
+    const failed = list.filter((x) => x.outcome === 'FAIL').length;
+    const needsReview = list.filter((x) => x.outcome === 'NEEDS_HUMAN_REVIEW').length;
+    const citPassed = list.filter((x) => x.citationPassed).length;
+    const numApp = list.filter((x) => x.numericApplicable);
+    const numPassed = numApp.filter((x) => x.numericPassed).length;
+    return {
+      category,
+      total,
+      passed,
+      failed,
+      needsReview,
+      passRate: total > 0 ? Number(((passed / total) * 100).toFixed(1)) : 0,
+      avgScore: total > 0 ? Number((list.reduce((s, x) => s + x.totalScore, 0) / total).toFixed(1)) : 0,
+      citationAccuracyRate: total > 0 ? Number(((citPassed / total) * 100).toFixed(1)) : 0,
+      numericAccuracyRate:
+        numApp.length > 0 ? Number(((numPassed / numApp.length) * 100).toFixed(1)) : null,
+      criticalFailures: list.reduce((s, x) => s + x.criticalFailures.length, 0),
+    };
+  });
+}
 
 function jsonResponse(
   body: unknown,
@@ -778,6 +811,194 @@ export default {
             200,
             corsHeaders
           );
+        }
+      }
+
+      // 9c. Day 9 AI OSH QA Evaluation & Quality Monitoring Endpoints
+      //     Read endpoints are public; batch LLM execution strictly requires verifyAdminAuth!
+      if (pathname.startsWith('/api/eval/')) {
+        const evalRepo = new D1AiEvalRepository(env.DB);
+
+        if (request.method === 'GET' && pathname === '/api/eval/overview') {
+          const [allCases, allRuns] = await Promise.all([
+            evalRepo.listCases(),
+            evalRepo.listRuns(true),
+          ]);
+          const realRuns = allRuns.filter((r) => !r.isSimulated);
+          const simulatedRuns = allRuns.filter((r) => r.isSimulated);
+          const latestRealRun = realRuns[0] ?? null;
+          const latestSimulatedRun = simulatedRuns[0] ?? null;
+
+          const [latestRealResults, latestSimulatedResults] = await Promise.all([
+            latestRealRun ? evalRepo.listResultsByRun(latestRealRun.id) : Promise.resolve([]),
+            latestSimulatedRun ? evalRepo.listResultsByRun(latestSimulatedRun.id) : Promise.resolve([]),
+          ]);
+
+          const catMap = new Map<string, { category: string; totalCases: number; quickCases: number }>();
+          const reviewCounts: Record<string, number> = {
+            MOJ_OFFICIAL_VERIFIED: 0,
+            PENDING_HUMAN_REVIEW: 0,
+            EHS_HUMAN_VERIFIED: 0,
+          };
+          for (const c of allCases) {
+            const cur = catMap.get(c.category) ?? { category: c.category, totalCases: 0, quickCases: 0 };
+            cur.totalCases += 1;
+            if (c.isQuickRegression) cur.quickCases += 1;
+            catMap.set(c.category, cur);
+            reviewCounts[c.reviewStatus] = (reviewCounts[c.reviewStatus] ?? 0) + 1;
+          }
+
+          return jsonResponse(
+            {
+              adminAuthConfigured: Boolean(env.ADMIN_API_TOKEN?.trim()),
+              llmConfigured: Boolean(env.LLM_API_KEY?.trim()),
+              llmModel: env.LLM_MODEL || 'gpt-4o-mini',
+              bankSummary: {
+                bankVersion: allCases[0]?.bankVersion || 'EVAL-BANK-2026.12-v1.0',
+                totalCases: allCases.length,
+                quickRegressionCases: allCases.filter((c) => c.isQuickRegression).length,
+                categories: Array.from(catMap.values()),
+                reviewStatusCounts: reviewCounts,
+              },
+              costEstimates: {
+                model: env.LLM_MODEL || 'gpt-4o-mini',
+                quickRegression15Usd: 0.008,
+                fullBank60Usd: 0.032,
+                note: '依 OpenAI gpt-4o-mini 公開牌價（輸入 $0.15 / 1M tokens、輸出 $0.60 / 1M tokens）估算；公開訪客不可觸發付費批次評測。',
+              },
+              realRuns,
+              simulatedRuns,
+              latestRealRun,
+              latestRealCategoryStats: buildCategoryStats(latestRealResults),
+              latestSimulatedRun,
+              latestSimulatedCategoryStats: buildCategoryStats(latestSimulatedResults),
+            },
+            200,
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'GET' && pathname === '/api/eval/cases') {
+          const category = (url.searchParams.get('category') || '').trim() || undefined;
+          const difficulty = (url.searchParams.get('difficulty') || '').trim() || undefined;
+          const quickOnly = url.searchParams.get('quickOnly') === 'true';
+          const cases = await evalRepo.listCases({ category, difficulty, quickOnly });
+          return jsonResponse({ total: cases.length, cases }, 200, corsHeaders);
+        }
+
+        if (request.method === 'GET' && pathname === '/api/eval/runs') {
+          const includeSimulated = url.searchParams.get('includeSimulated') !== 'false';
+          const runs = await evalRepo.listRuns(includeSimulated);
+          return jsonResponse({ total: runs.length, runs }, 200, corsHeaders);
+        }
+
+        const runMatch = pathname.match(/^\/api\/eval\/runs\/([A-Za-z0-9._-]+)$/);
+        if (request.method === 'GET' && runMatch && runMatch[1] !== 'execute') {
+          const runId = decodeURIComponent(runMatch[1]);
+          const run = await evalRepo.getRunById(runId);
+          if (!run) {
+            return jsonResponse({ error: '查無此評測執行紀錄' }, 404, corsHeaders);
+          }
+          const [results, allCases] = await Promise.all([
+            evalRepo.listResultsByRun(run.id),
+            evalRepo.listCases(),
+          ]);
+          const caseMap = new Map(allCases.map((c) => [c.id, c]));
+          const enrichedResults = results.map((r) => {
+            const c = caseMap.get(r.caseId);
+            return {
+              ...r,
+              officialAnswer: c?.officialAnswer ?? '',
+              officialSourceUrl: c?.officialSourceUrl ?? '',
+              requiredCitations: c?.requiredCitations ?? [],
+              requiredNumbers: c?.requiredNumbers ?? [],
+              requiredConditions: c?.requiredConditions ?? [],
+              requiredExceptions: c?.requiredExceptions ?? [],
+              difficulty: c?.difficulty ?? 'MEDIUM',
+              questionType: c?.questionType ?? '',
+              caseReviewStatus: c?.reviewStatus ?? 'MOJ_OFFICIAL_VERIFIED',
+              queryMode: c?.queryMode ?? 'current',
+            };
+          });
+          return jsonResponse(
+            {
+              run,
+              categoryStats: buildCategoryStats(results),
+              results: enrichedResults,
+            },
+            200,
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'POST' && pathname === '/api/eval/runs/execute') {
+          const auth = verifyAdminAuth(request, env.ADMIN_API_TOKEN);
+          if (!auth.ok) {
+            return jsonResponse(
+              {
+                ok: false,
+                error: `${auth.error}（禁止公開匿名使用者觸發批次付費 LLM 評測）`,
+              },
+              auth.status,
+              corsHeaders
+            );
+          }
+
+          let body: {
+            scope?: 'SINGLE' | 'CATEGORY' | 'QUICK_REGRESSION' | 'FULL_BANK';
+            caseId?: string;
+            category?: string;
+            runLabel?: string;
+            batchOffset?: number;
+            batchLimit?: number;
+          };
+          try {
+            body = (await request.json()) as typeof body;
+          } catch {
+            return jsonResponse({ ok: false, error: '請提供有效之 JSON 參數' }, 400, corsHeaders);
+          }
+
+          const scope = body.scope || 'QUICK_REGRESSION';
+          let targetCases = await evalRepo.listCases({
+            caseId: scope === 'SINGLE' ? body.caseId : undefined,
+            category: scope === 'CATEGORY' ? body.category : undefined,
+            quickOnly: scope === 'QUICK_REGRESSION',
+          });
+
+          if (targetCases.length === 0) {
+            return jsonResponse({ ok: false, error: '找不到符合條件之測試題目' }, 404, corsHeaders);
+          }
+
+          // Respect Cloudflare Worker subrequest/time bounds on FULL_BANK by allowing optional slice (max 20 per call)
+          const maxBatch = Math.min(20, Math.max(1, Number(body.batchLimit || 15)));
+          const offset = Math.max(0, Number(body.batchOffset || 0));
+          if (scope === 'FULL_BANK' && targetCases.length > maxBatch) {
+            targetCases = targetCases.slice(offset, offset + maxBatch);
+          }
+
+          const artRows = await env.DB.prepare('SELECT id FROM regulation_articles').all<{ id: string }>();
+          const validArticleIds = new Set((artRows.results ?? []).map((a) => a.id));
+          const tsTag = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
+          const runId = `RUN-REAL-${scope}-${tsTag}`;
+          const runLabel =
+            body.runLabel?.trim() ||
+            `管理員實測（${scope} · ${targetCases.length} 題 · ${auth.adminIdentity}）`;
+
+          const { run, results } = await executeEvalBatch({
+            runId,
+            runLabel,
+            scope,
+            cases: targetCases,
+            store: repo,
+            env,
+            validArticleIds,
+            concurrency: 2,
+            maxRetries: 1,
+            notes: `由 ${auth.adminIdentity} 透過 /api/eval/runs/execute 觸發之真實評測。`,
+          });
+
+          await evalRepo.saveRunAndResults(run, results);
+          return jsonResponse({ ok: true, run, results }, 201, corsHeaders);
         }
       }
 

@@ -29,7 +29,7 @@
       </template>
     </PageHeader>
 
-    <!-- Focused 4-Tab Module Switch (No extra sidebar clutter!) -->
+    <!-- Focused 5-Tab Module Switch (No extra sidebar clutter!) -->
     <div class="ss-card q-px-md q-pt-xs q-mb-md">
       <q-tabs
         v-model="activeModuleTab"
@@ -43,6 +43,7 @@
         <q-tab name="kb" icon="menu_book" label="知識庫總覽與條文" />
         <q-tab name="governance" icon="admin_panel_settings" label="審核與版本治理（管理員）" />
         <q-tab name="reforms" icon="new_releases" label="2027 職安新制" />
+        <q-tab name="eval" icon="fact_check" label="AI 品質評測" />
       </q-tabs>
     </div>
 
@@ -54,6 +55,8 @@
     <RegulationGovernanceTab v-else-if="activeModuleTab === 'governance'" />
 
     <NewReforms2027Tab v-else-if="activeModuleTab === 'reforms'" @ask-reform="handleAskReform" />
+
+    <AiEvalQualityTab v-else-if="activeModuleTab === 'eval'" />
 
     <template v-else>
       <!-- Main Professional Search Box -->
@@ -784,12 +787,13 @@ import HighlightedLegalText from '@/components/regulations/HighlightedLegalText.
 import KnowledgeBaseBrowserTab from '@/components/regulations/KnowledgeBaseBrowserTab.vue';
 import RegulationGovernanceTab from '@/components/regulations/RegulationGovernanceTab.vue';
 import NewReforms2027Tab from '@/components/regulations/NewReforms2027Tab.vue';
+import AiEvalQualityTab from '@/components/regulations/AiEvalQualityTab.vue';
 import ReformDiffViewer from '@/components/regulations/ReformDiffViewer.vue';
 
 const $q = useQuasar();
 const route = useRoute();
 
-const activeModuleTab = ref<'lookup' | 'kb' | 'governance' | 'reforms'>('lookup');
+const activeModuleTab = ref<'lookup' | 'kb' | 'governance' | 'reforms' | 'eval'>('lookup');
 const kbTargetArticleId = ref<string | null>(null);
 const topicsExpanded = ref(true);
 const queryTimeMode = ref<QueryMode>('current');
@@ -1038,7 +1042,12 @@ function handleAskReform(payload: { query: string; mode: QueryMode; asOfDate?: s
 watch(
   () => [route.query.q, route.query.tab],
   ([incomingQ, incomingTab]) => {
-    if (incomingTab === 'reforms' || incomingTab === 'kb' || incomingTab === 'governance') {
+    if (
+      incomingTab === 'reforms' ||
+      incomingTab === 'kb' ||
+      incomingTab === 'governance' ||
+      incomingTab === 'eval'
+    ) {
       activeModuleTab.value = incomingTab;
     }
     if (typeof incomingQ === 'string' && incomingQ.trim()) {

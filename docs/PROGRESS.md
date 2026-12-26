@@ -1,6 +1,6 @@
 # SafeSite 開發進度追蹤 (PROGRESS)
 
-最後更新：2026-12-25
+最後更新：2026-12-26
 
 ## 整體階段進度
 - [x] **Day 1 / Phase 1A**：核心安全管理平台（Dashboard、承攬商、人員與證照、PTW、巡檢與缺失閉環、設定、GitHub Pages 部署）
@@ -31,6 +31,31 @@
 
 ---
 
+## Day 9：AI 工安問答品質評測與自動化測試（Day 8 帳號權限暫緩）
+- [x] **60 題官方實務工安評測題庫（`worker/scripts/build-day9-eval-bank.mjs` + `worker/data/day9-eval-cases.json`）**：
+  - 涵蓋 8 大工安主題精確配額：施工架與工作臺（8）、高處作業與墜落防護（8）、護欄、開口與安全網（6）、梯具、機具與施工安全（6）、承攬商管理與危害告知（8）、教育訓練及人員資格（8）、2027 新制與歷史版本（10）、資料不足、錯誤條號及幻覺測試（6），共 **60 題**（其中 **15 題核心快速回歸**涵蓋第 57 條、第 116 條、第 17 條附表十四、第 11-2 條跨法規時效、高處護欄與安全帶、共同作業義務、已刪除／不存在條號）。
+  - 全部標準答案皆依全國法規資料庫與勞動部／職安署官方原文建置（59 題 `MOJ_OFFICIAL_VERIFIED`、1 題涉及掃描 PDF 附表之 `EQ-42` 誠實標註 `PENDING_HUMAN_REVIEW`），絕不使用 AI 生成結果充當標準答案。
+- [x] **自動化評測引擎（`worker/src/services/aiEvalEngine.ts`）**：
+  - 實作五維度計分與動態權重正規化（A 法規引用 25 / B 數值單位 25 / C 適用條件與例外 20 / D 施行版本 20 / E 清晰度 10 = 100；不適用之維度標為 `null` 並重算其餘權重至 100，絕不白送滿分）。
+  - 實作 7 項重大錯誤一票否決制（`FABRICATED_LAW`、`WRONG_ARTICLE_NO`、`NUMERIC_OR_UNIT_ERROR`、`OPERATOR_REVERSED`、`FUTURE_AS_CURRENT`、`MISSING_CRITICAL_CONDITION`、`UNSAFE_APPROVAL`），命中任一項強制判定 `FAIL`；`PENDING_HUMAN_REVIEW` 題目強制回傳 `NEEDS_HUMAN_REVIEW`。
+  - 實作有限併發（`concurrency = 2`）、逾時保護、重試上限（`maxRetries = 1`）、P95 回應延遲統計與 OpenAI `gpt-4o-mini` Token 成本估算。
+- [x] **D1 結構與防濫用 API（Migration `0013`、`0014` + `worker/src/repositories/aiEvalRepository.ts`）**：
+  - 非破壞性新增 `ai_eval_cases`、`ai_eval_runs`（唯讀追加不覆蓋歷史）、`ai_eval_results` 三張表；2 筆模擬演進基線（`is_simulated = 1`）與正式實測結果（`is_simulated = 0`）嚴格隔離。
+  - 新增公開唯讀端點 `GET /api/eval/overview`、`/api/eval/cases`、`/api/eval/runs`、`/api/eval/runs/:id`，以及強制通過 `verifyAdminAuth` 保護之 `POST /api/eval/runs/execute`（匿名呼叫實測回傳 HTTP `503`）。
+- [x] **前端「AI 品質評測」第 5 分頁（`src/components/regulations/AiEvalQualityTab.vue`）**：
+  - 掛載於「工安法規快查」頁內，不新增側邊選單項目；包含品質總覽（預設呈現真實實測，可獨立切換檢視模擬基線與 60 題題庫）、分類正確率橫向長條圖（ECharts）、歷史通過率與重大錯誤趨勢圖、案件明細與 5 維度詳情檢視器、不可覆蓋歷史紀錄列表與受金鑰保護之批次執行控制台。
+- [x] **正式線上真實快速回歸實測（`RUN-REAL-QUICK-20261226151210`）與全題庫 60 題稽核**：
+  - **線上正式 Worker + D1 + OpenAI `gpt-4o-mini` 15 題核心快速回歸**：**15 / 15 通過（100.0%）**、平均分數 **99.1 / 100**、法規引用正確率 **100.0%**、數值正確率 **100.0%**、重大錯誤 **0 件**、平均回應 **3,492 ms**（P95 **11,325 ms**）、總用量 **20,119 tokens**（估算成本 **$0.004185 USD**），已透過 Migration `0014` 持久化至正式 D1（`is_simulated = 0`）。
+  - **全 60 題規則模式完整稽核（誠實揭露非核心題弱點）**：**56 / 60 通過（93.3%）**、**3 題不通過**（`EQ-07` 漏引營造標準第 41 條 5 公尺組配作業主管、`EQ-15` 漏引設施規則第 224 條邊緣防護例外、`EQ-53` 缺 2027 掃描附表一 42 小時數值）、**1 題待人工審核**（`EQ-42`），保留作為後續 RAG 檢索與 PDF OCR 優化依據，絕不放寬評測規則或竄改答案。
+
+## Day 9 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **13 份測試檔、139 / 139 項全數通過**（含 Day 9 5 項核心評測引擎與 60 題庫驗證 `tests/day9-ai-evaluation.spec.ts`、Day 7.5 7 項、Day 7 15 項、Day 4 54 題基準集 100%、Day 1~7.5 零回歸）
+- [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0013`（68 queries, 198 rows）與 `0014`（16 queries, 48 rows），並部署 Cloudflare Worker（Version `3126b6b6-0b68-46bb-afb8-d3c71ed1fc19`）
+- [x] 正式環境 API 驗證：`GET /api/eval/overview` 回傳 60 題庫＋1 筆真實實測（`100%`）＋2 筆隔離模擬基線；`POST /api/eval/runs/execute` 匿名呼叫正確回傳 `503`
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
 ## Day 6：法規知識庫擴充補強與「2027 職安新制」專區
 - [x] **官方附表抽取與《勞工作業環境監測實施辦法》專區補充**（`worker/scripts/extract-day6-attachments-and-reforms.mjs` + Migration `0010`）：
   - 由 MOJ 官方 XML 解析出 **51 件官方 PDF 附表連結**（`N0060009` 4 件、`N0060010` 33 件含附表一～十五、`N0060027` 4 件含附表一～三、`N0060033` 10 件含附表一～七），全部誠實標註 `OFFICIAL_PDF_LINK_ONLY` 並關聯對應條文與個別施行日期。
@@ -51,6 +76,31 @@
 - [x] 自動化測試：`npm run test` 共 **10 份測試檔、112 / 112 項全數通過**（含 54 題基準集 100%、Day 6 擴充三法規 30 題專屬測試 `day6-expansion-30cases.spec.ts`、Day 6 2027 新制與跨日期模擬 7 項測試 `day6-2027-reforms-and-time.spec.ts`、Day 1~5 零回歸）
 - [x] 本機與遠端 D1 Migration `0010` 套用成功（72 queries, 222 rows written），並部署 Cloudflare Worker（Version `bf0f8cb4-a697-4f03-be13-486fbbd354e9`）
 - [x] 正式環境 API 實測通過：驗證 `2026-12-31` → `2027-01-01` → `2027-07-01` 動態狀態切換、`N0060009-21-3` 於 `2026-12-31` 正確隔離而在 `2027-01-01` 啟用完整 OpenAI `gpt-4o-mini` 回答、`N0060010` 33 件官方 PDF 附表回傳無誤
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
+## Day 9：AI 工安問答品質評測與自動化測試（Day 8 帳號權限暫緩）
+- [x] **60 題官方實務工安評測題庫（`worker/scripts/build-day9-eval-bank.mjs` + `worker/data/day9-eval-cases.json`）**：
+  - 涵蓋 8 大工安主題精確配額：施工架與工作臺（8）、高處作業與墜落防護（8）、護欄、開口與安全網（6）、梯具、機具與施工安全（6）、承攬商管理與危害告知（8）、教育訓練及人員資格（8）、2027 新制與歷史版本（10）、資料不足、錯誤條號及幻覺測試（6），共 **60 題**（其中 **15 題核心快速回歸**涵蓋第 57 條、第 116 條、第 17 條附表十四、第 11-2 條跨法規時效、高處護欄與安全帶、共同作業義務、已刪除／不存在條號）。
+  - 全部標準答案皆依全國法規資料庫與勞動部／職安署官方原文建置（59 題 `MOJ_OFFICIAL_VERIFIED`、1 題涉及掃描 PDF 附表之 `EQ-42` 誠實標註 `PENDING_HUMAN_REVIEW`），絕不使用 AI 生成結果充當標準答案。
+- [x] **自動化評測引擎（`worker/src/services/aiEvalEngine.ts`）**：
+  - 實作五維度計分與動態權重正規化（A 法規引用 25 / B 數值單位 25 / C 適用條件與例外 20 / D 施行版本 20 / E 清晰度 10 = 100；不適用之維度標為 `null` 並重算其餘權重至 100，絕不白送滿分）。
+  - 實作 7 項重大錯誤一票否決制（`FABRICATED_LAW`、`WRONG_ARTICLE_NO`、`NUMERIC_OR_UNIT_ERROR`、`OPERATOR_REVERSED`、`FUTURE_AS_CURRENT`、`MISSING_CRITICAL_CONDITION`、`UNSAFE_APPROVAL`），命中任一項強制判定 `FAIL`；`PENDING_HUMAN_REVIEW` 題目強制回傳 `NEEDS_HUMAN_REVIEW`。
+  - 實作有限併發（`concurrency = 2`）、逾時保護、重試上限（`maxRetries = 1`）、P95 回應延遲統計與 OpenAI `gpt-4o-mini` Token 成本估算。
+- [x] **D1 結構與防濫用 API（Migration `0013`、`0014` + `worker/src/repositories/aiEvalRepository.ts`）**：
+  - 非破壞性新增 `ai_eval_cases`、`ai_eval_runs`（唯讀追加不覆蓋歷史）、`ai_eval_results` 三張表；2 筆模擬演進基線（`is_simulated = 1`）與正式實測結果（`is_simulated = 0`）嚴格隔離。
+  - 新增公開唯讀端點 `GET /api/eval/overview`、`/api/eval/cases`、`/api/eval/runs`、`/api/eval/runs/:id`，以及強制通過 `verifyAdminAuth` 保護之 `POST /api/eval/runs/execute`（匿名呼叫實測回傳 HTTP `503`）。
+- [x] **前端「AI 品質評測」第 5 分頁（`src/components/regulations/AiEvalQualityTab.vue`）**：
+  - 掛載於「工安法規快查」頁內，不新增側邊選單項目；包含品質總覽（預設呈現真實實測，可獨立切換檢視模擬基線與 60 題題庫）、分類正確率橫向長條圖（ECharts）、歷史通過率與重大錯誤趨勢圖、案件明細與 5 維度詳情檢視器、不可覆蓋歷史紀錄列表與受金鑰保護之批次執行控制台。
+- [x] **正式線上真實快速回歸實測（`RUN-REAL-QUICK-20261226151210`）與全題庫 60 題稽核**：
+  - **線上正式 Worker + D1 + OpenAI `gpt-4o-mini` 15 題核心快速回歸**：**15 / 15 通過（100.0%）**、平均分數 **99.1 / 100**、法規引用正確率 **100.0%**、數值正確率 **100.0%**、重大錯誤 **0 件**、平均回應 **3,492 ms**（P95 **11,325 ms**）、總用量 **20,119 tokens**（估算成本 **$0.004185 USD**），已透過 Migration `0014` 持久化至正式 D1（`is_simulated = 0`）。
+  - **全 60 題規則模式完整稽核（誠實揭露非核心題弱點）**：**56 / 60 通過（93.3%）**、**3 題不通過**（`EQ-07` 漏引營造標準第 41 條 5 公尺組配作業主管、`EQ-15` 漏引設施規則第 224 條邊緣防護例外、`EQ-53` 缺 2027 掃描附表一 42 小時數值）、**1 題待人工審核**（`EQ-42`），保留作為後續 RAG 檢索與 PDF OCR 優化依據，絕不放寬評測規則或竄改答案。
+
+## Day 9 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **13 份測試檔、139 / 139 項全數通過**（含 Day 9 5 項核心評測引擎與 60 題庫驗證 `tests/day9-ai-evaluation.spec.ts`、Day 7.5 7 項、Day 7 15 項、Day 4 54 題基準集 100%、Day 1~7.5 零回歸）
+- [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0013`（68 queries, 198 rows）與 `0014`（16 queries, 48 rows），並部署 Cloudflare Worker（Version `3126b6b6-0b68-46bb-afb8-d3c71ed1fc19`）
+- [x] 正式環境 API 驗證：`GET /api/eval/overview` 回傳 60 題庫＋1 筆真實實測（`100%`）＋2 筆隔離模擬基線；`POST /api/eval/runs/execute` 匿名呼叫正確回傳 `503`
 - [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
 
 ---
@@ -79,6 +129,31 @@
 
 ---
 
+## Day 9：AI 工安問答品質評測與自動化測試（Day 8 帳號權限暫緩）
+- [x] **60 題官方實務工安評測題庫（`worker/scripts/build-day9-eval-bank.mjs` + `worker/data/day9-eval-cases.json`）**：
+  - 涵蓋 8 大工安主題精確配額：施工架與工作臺（8）、高處作業與墜落防護（8）、護欄、開口與安全網（6）、梯具、機具與施工安全（6）、承攬商管理與危害告知（8）、教育訓練及人員資格（8）、2027 新制與歷史版本（10）、資料不足、錯誤條號及幻覺測試（6），共 **60 題**（其中 **15 題核心快速回歸**涵蓋第 57 條、第 116 條、第 17 條附表十四、第 11-2 條跨法規時效、高處護欄與安全帶、共同作業義務、已刪除／不存在條號）。
+  - 全部標準答案皆依全國法規資料庫與勞動部／職安署官方原文建置（59 題 `MOJ_OFFICIAL_VERIFIED`、1 題涉及掃描 PDF 附表之 `EQ-42` 誠實標註 `PENDING_HUMAN_REVIEW`），絕不使用 AI 生成結果充當標準答案。
+- [x] **自動化評測引擎（`worker/src/services/aiEvalEngine.ts`）**：
+  - 實作五維度計分與動態權重正規化（A 法規引用 25 / B 數值單位 25 / C 適用條件與例外 20 / D 施行版本 20 / E 清晰度 10 = 100；不適用之維度標為 `null` 並重算其餘權重至 100，絕不白送滿分）。
+  - 實作 7 項重大錯誤一票否決制（`FABRICATED_LAW`、`WRONG_ARTICLE_NO`、`NUMERIC_OR_UNIT_ERROR`、`OPERATOR_REVERSED`、`FUTURE_AS_CURRENT`、`MISSING_CRITICAL_CONDITION`、`UNSAFE_APPROVAL`），命中任一項強制判定 `FAIL`；`PENDING_HUMAN_REVIEW` 題目強制回傳 `NEEDS_HUMAN_REVIEW`。
+  - 實作有限併發（`concurrency = 2`）、逾時保護、重試上限（`maxRetries = 1`）、P95 回應延遲統計與 OpenAI `gpt-4o-mini` Token 成本估算。
+- [x] **D1 結構與防濫用 API（Migration `0013`、`0014` + `worker/src/repositories/aiEvalRepository.ts`）**：
+  - 非破壞性新增 `ai_eval_cases`、`ai_eval_runs`（唯讀追加不覆蓋歷史）、`ai_eval_results` 三張表；2 筆模擬演進基線（`is_simulated = 1`）與正式實測結果（`is_simulated = 0`）嚴格隔離。
+  - 新增公開唯讀端點 `GET /api/eval/overview`、`/api/eval/cases`、`/api/eval/runs`、`/api/eval/runs/:id`，以及強制通過 `verifyAdminAuth` 保護之 `POST /api/eval/runs/execute`（匿名呼叫實測回傳 HTTP `503`）。
+- [x] **前端「AI 品質評測」第 5 分頁（`src/components/regulations/AiEvalQualityTab.vue`）**：
+  - 掛載於「工安法規快查」頁內，不新增側邊選單項目；包含品質總覽（預設呈現真實實測，可獨立切換檢視模擬基線與 60 題題庫）、分類正確率橫向長條圖（ECharts）、歷史通過率與重大錯誤趨勢圖、案件明細與 5 維度詳情檢視器、不可覆蓋歷史紀錄列表與受金鑰保護之批次執行控制台。
+- [x] **正式線上真實快速回歸實測（`RUN-REAL-QUICK-20261226151210`）與全題庫 60 題稽核**：
+  - **線上正式 Worker + D1 + OpenAI `gpt-4o-mini` 15 題核心快速回歸**：**15 / 15 通過（100.0%）**、平均分數 **99.1 / 100**、法規引用正確率 **100.0%**、數值正確率 **100.0%**、重大錯誤 **0 件**、平均回應 **3,492 ms**（P95 **11,325 ms**）、總用量 **20,119 tokens**（估算成本 **$0.004185 USD**），已透過 Migration `0014` 持久化至正式 D1（`is_simulated = 0`）。
+  - **全 60 題規則模式完整稽核（誠實揭露非核心題弱點）**：**56 / 60 通過（93.3%）**、**3 題不通過**（`EQ-07` 漏引營造標準第 41 條 5 公尺組配作業主管、`EQ-15` 漏引設施規則第 224 條邊緣防護例外、`EQ-53` 缺 2027 掃描附表一 42 小時數值）、**1 題待人工審核**（`EQ-42`），保留作為後續 RAG 檢索與 PDF OCR 優化依據，絕不放寬評測規則或竄改答案。
+
+## Day 9 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **13 份測試檔、139 / 139 項全數通過**（含 Day 9 5 項核心評測引擎與 60 題庫驗證 `tests/day9-ai-evaluation.spec.ts`、Day 7.5 7 項、Day 7 15 項、Day 4 54 題基準集 100%、Day 1~7.5 零回歸）
+- [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0013`（68 queries, 198 rows）與 `0014`（16 queries, 48 rows），並部署 Cloudflare Worker（Version `3126b6b6-0b68-46bb-afb8-d3c71ed1fc19`）
+- [x] 正式環境 API 驗證：`GET /api/eval/overview` 回傳 60 題庫＋1 筆真實實測（`100%`）＋2 筆隔離模擬基線；`POST /api/eval/runs/execute` 匿名呼叫正確回傳 `503`
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
 ## Day 7.5：風險矩陣評估與案件紀錄（Risk Assessment Management）
 - [x] **D1 結構與可重複 Demo Seed（Migration `0012_day75_risk_assessment.sql`）**：
   - 非破壞性新增 5 張資料表：`risk_matrix_configs`、`risk_cases`、`risk_hazards`、`risk_assessments`、`risk_controls`（保留 `project_id`, `zone_id`, `contractor_id`, `created_by`, `updated_by` 供 Day 8 RBAC 擴充）。
@@ -94,4 +169,29 @@
 
 ## Day 7.5 驗收紀錄
 - [x] 自動化測試：`npm run test` 共 **12 份測試檔、134 / 134 項全數通過**（含 Day 7.5 7 項核心驗證 `tests/day75-risk-assessment.spec.ts`、Day 7 15 項、54 題基準集 100%、Day 1~7 全數零回歸）
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
+## Day 9：AI 工安問答品質評測與自動化測試（Day 8 帳號權限暫緩）
+- [x] **60 題官方實務工安評測題庫（`worker/scripts/build-day9-eval-bank.mjs` + `worker/data/day9-eval-cases.json`）**：
+  - 涵蓋 8 大工安主題精確配額：施工架與工作臺（8）、高處作業與墜落防護（8）、護欄、開口與安全網（6）、梯具、機具與施工安全（6）、承攬商管理與危害告知（8）、教育訓練及人員資格（8）、2027 新制與歷史版本（10）、資料不足、錯誤條號及幻覺測試（6），共 **60 題**（其中 **15 題核心快速回歸**涵蓋第 57 條、第 116 條、第 17 條附表十四、第 11-2 條跨法規時效、高處護欄與安全帶、共同作業義務、已刪除／不存在條號）。
+  - 全部標準答案皆依全國法規資料庫與勞動部／職安署官方原文建置（59 題 `MOJ_OFFICIAL_VERIFIED`、1 題涉及掃描 PDF 附表之 `EQ-42` 誠實標註 `PENDING_HUMAN_REVIEW`），絕不使用 AI 生成結果充當標準答案。
+- [x] **自動化評測引擎（`worker/src/services/aiEvalEngine.ts`）**：
+  - 實作五維度計分與動態權重正規化（A 法規引用 25 / B 數值單位 25 / C 適用條件與例外 20 / D 施行版本 20 / E 清晰度 10 = 100；不適用之維度標為 `null` 並重算其餘權重至 100，絕不白送滿分）。
+  - 實作 7 項重大錯誤一票否決制（`FABRICATED_LAW`、`WRONG_ARTICLE_NO`、`NUMERIC_OR_UNIT_ERROR`、`OPERATOR_REVERSED`、`FUTURE_AS_CURRENT`、`MISSING_CRITICAL_CONDITION`、`UNSAFE_APPROVAL`），命中任一項強制判定 `FAIL`；`PENDING_HUMAN_REVIEW` 題目強制回傳 `NEEDS_HUMAN_REVIEW`。
+  - 實作有限併發（`concurrency = 2`）、逾時保護、重試上限（`maxRetries = 1`）、P95 回應延遲統計與 OpenAI `gpt-4o-mini` Token 成本估算。
+- [x] **D1 結構與防濫用 API（Migration `0013`、`0014` + `worker/src/repositories/aiEvalRepository.ts`）**：
+  - 非破壞性新增 `ai_eval_cases`、`ai_eval_runs`（唯讀追加不覆蓋歷史）、`ai_eval_results` 三張表；2 筆模擬演進基線（`is_simulated = 1`）與正式實測結果（`is_simulated = 0`）嚴格隔離。
+  - 新增公開唯讀端點 `GET /api/eval/overview`、`/api/eval/cases`、`/api/eval/runs`、`/api/eval/runs/:id`，以及強制通過 `verifyAdminAuth` 保護之 `POST /api/eval/runs/execute`（匿名呼叫實測回傳 HTTP `503`）。
+- [x] **前端「AI 品質評測」第 5 分頁（`src/components/regulations/AiEvalQualityTab.vue`）**：
+  - 掛載於「工安法規快查」頁內，不新增側邊選單項目；包含品質總覽（預設呈現真實實測，可獨立切換檢視模擬基線與 60 題題庫）、分類正確率橫向長條圖（ECharts）、歷史通過率與重大錯誤趨勢圖、案件明細與 5 維度詳情檢視器、不可覆蓋歷史紀錄列表與受金鑰保護之批次執行控制台。
+- [x] **正式線上真實快速回歸實測（`RUN-REAL-QUICK-20261226151210`）與全題庫 60 題稽核**：
+  - **線上正式 Worker + D1 + OpenAI `gpt-4o-mini` 15 題核心快速回歸**：**15 / 15 通過（100.0%）**、平均分數 **99.1 / 100**、法規引用正確率 **100.0%**、數值正確率 **100.0%**、重大錯誤 **0 件**、平均回應 **3,492 ms**（P95 **11,325 ms**）、總用量 **20,119 tokens**（估算成本 **$0.004185 USD**），已透過 Migration `0014` 持久化至正式 D1（`is_simulated = 0`）。
+  - **全 60 題規則模式完整稽核（誠實揭露非核心題弱點）**：**56 / 60 通過（93.3%）**、**3 題不通過**（`EQ-07` 漏引營造標準第 41 條 5 公尺組配作業主管、`EQ-15` 漏引設施規則第 224 條邊緣防護例外、`EQ-53` 缺 2027 掃描附表一 42 小時數值）、**1 題待人工審核**（`EQ-42`），保留作為後續 RAG 檢索與 PDF OCR 優化依據，絕不放寬評測規則或竄改答案。
+
+## Day 9 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **13 份測試檔、139 / 139 項全數通過**（含 Day 9 5 項核心評測引擎與 60 題庫驗證 `tests/day9-ai-evaluation.spec.ts`、Day 7.5 7 項、Day 7 15 項、Day 4 54 題基準集 100%、Day 1~7.5 零回歸）
+- [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0013`（68 queries, 198 rows）與 `0014`（16 queries, 48 rows），並部署 Cloudflare Worker（Version `3126b6b6-0b68-46bb-afb8-d3c71ed1fc19`）
+- [x] 正式環境 API 驗證：`GET /api/eval/overview` 回傳 60 題庫＋1 筆真實實測（`100%`）＋2 筆隔離模擬基線；`POST /api/eval/runs/execute` 匿名呼叫正確回傳 `503`
 - [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
