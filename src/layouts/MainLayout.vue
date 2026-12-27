@@ -10,7 +10,11 @@
       class="ss-sidebar text-white"
       style="background-color: #0f1f38; color: #f8fafc"
     >
-      <div class="ss-brand-header row items-center no-wrap q-px-md">
+      <div
+        class="ss-brand-header row items-center no-wrap q-px-md cursor-pointer"
+        title="返回安全戰情中心"
+        @click="router.push('/dashboard')"
+      >
         <div class="ss-brand-logo row items-center justify-center">
           <q-icon name="shield" size="20px" color="white" />
         </div>

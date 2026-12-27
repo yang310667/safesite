@@ -6,6 +6,13 @@
       badge="動態計算圖表"
     >
       <template #actions>
+        <q-btn
+          outline
+          color="grey-8"
+          icon="arrow_back"
+          label="返回安全戰情中心"
+          to="/dashboard"
+        />
         <q-btn outline color="primary" icon="print" label="列印報表" @click="printPage" />
         <q-btn unelevated color="primary" icon="download" label="匯出缺失 CSV" @click="exportDefectsCsv" />
       </template>
