@@ -4,9 +4,11 @@
     <q-drawer
       v-model="leftDrawerOpen"
       show-if-above
+      dark
       :width="256"
       :breakpoint="960"
       class="ss-sidebar text-white"
+      style="background-color: #0f1f38; color: #f8fafc"
     >
       <div class="ss-brand-header row items-center no-wrap q-px-md">
         <div class="ss-brand-logo row items-center justify-center">
@@ -27,8 +29,9 @@
       <q-scroll-area class="ss-nav-scroll">
         <q-list padding class="q-px-sm">
           <template v-for="group in visibleGroups" :key="group.title">
-            <q-item-label header class="ss-group-header">
-              {{ group.title }}
+            <q-item-label header class="ss-group-header row items-center no-wrap">
+              <span class="ss-group-dot q-mr-xs" :style="{ backgroundColor: group.accent }" />
+              <span>{{ group.title }}</span>
             </q-item-label>
 
             <q-item
@@ -41,7 +44,7 @@
               active-class="ss-nav-active"
             >
               <q-item-section avatar style="min-width: 32px">
-                <q-icon :name="item.icon" size="19px" />
+                <q-icon :name="item.icon" size="19px" :style="{ color: group.accent }" />
               </q-item-section>
               <q-item-section>
                 <q-item-label class="text-body2 ellipsis">{{ item.label }}</q-item-label>
@@ -86,7 +89,7 @@
       </q-scroll-area>
 
       <div class="ss-sidebar-footer q-pa-md">
-        <div class="text-caption ss-footer-title">SafeSite Day 7.5（法規＋風險矩陣）</div>
+        <div class="text-caption ss-footer-title">SafeSite Day 9（法規＋風險＋評測）</div>
         <div class="text-caption ss-footer-sub" style="font-size: 11px">
           {{ kbFooterSummary }}
         </div>
@@ -404,6 +407,7 @@ interface MenuItem {
 
 interface MenuGroup {
   title: string;
+  accent: string;
   items: MenuItem[];
 }
 
@@ -411,6 +415,7 @@ const visibleGroups = computed<MenuGroup[]>(() => {
   const groups: MenuGroup[] = [
     {
       title: '管理總覽',
+      accent: '#2dd4bf',
       items: [
         {
           label: '安全戰情中心',
@@ -428,6 +433,7 @@ const visibleGroups = computed<MenuGroup[]>(() => {
     },
     {
       title: '事前預防',
+      accent: '#38bdf8',
       items: [
         {
           label: '承攬商管理',
@@ -467,6 +473,7 @@ const visibleGroups = computed<MenuGroup[]>(() => {
     },
     {
       title: '事中監督',
+      accent: '#fbbf24',
       items: [
         {
           label: '三級安全管理',
@@ -480,6 +487,7 @@ const visibleGroups = computed<MenuGroup[]>(() => {
     },
     {
       title: '事後改善',
+      accent: '#fb7185',
       items: [
         {
           label: '缺失與違規管理',
@@ -499,6 +507,7 @@ const visibleGroups = computed<MenuGroup[]>(() => {
     },
     {
       title: '系統管理',
+      accent: '#c084fc',
       items: [
         {
           label: '系統設定',
@@ -569,7 +578,14 @@ function onRoleChange(role: Role) {
   font-weight: 700;
   letter-spacing: 0.06em;
   color: #cbd5e1;
-  padding: 12px 10px 4px;
+  padding: 14px 10px 4px;
+}
+.ss-group-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 .ss-nav-item {
   border-radius: 6px;

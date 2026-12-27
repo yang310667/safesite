@@ -90,6 +90,40 @@ body,
   font-weight: 500;
 }
 
+/* Force deep navy (#0F1F38) on Quasar QDrawer & its inner content so Quasar's default
+   white .q-drawer background NEVER hides light sidebar menu text */
+.q-drawer.ss-sidebar,
+.q-drawer.ss-sidebar .q-drawer__content {
+  background-color: var(--ss-sidebar-bg) !important;
+  color: #f8fafc !important;
+  border-right: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.q-drawer.ss-sidebar .q-item,
+.q-drawer.ss-sidebar .q-item__label {
+  color: #f1f5f9;
+}
+
+.q-drawer.ss-sidebar .q-item__section--avatar .q-icon {
+  color: #93c5fd;
+}
+
+.q-drawer.ss-sidebar .q-item.ss-nav-active,
+.q-drawer.ss-sidebar .q-item.ss-nav-active .q-item__label {
+  background-color: var(--ss-sidebar-active) !important;
+  color: #ffffff !important;
+  font-weight: 700;
+}
+
+.q-drawer.ss-sidebar .q-item.ss-nav-active .q-item__section--avatar .q-icon {
+  color: #ffffff !important;
+}
+
+.q-drawer.ss-sidebar .q-item:hover:not(.ss-nav-active) {
+  background-color: var(--ss-sidebar-hover) !important;
+  color: #ffffff !important;
+}
+
 @media print {
   .q-drawer,
   .q-header,
