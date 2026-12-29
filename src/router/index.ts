@@ -50,6 +50,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '三級安全管理' },
       },
       {
+        path: 'photos',
+        name: 'photos',
+        component: () => import('@/pages/photos/PhotosPage.vue'),
+        meta: { title: '工地照片紀錄' },
+      },
+      {
         path: 'daily-operations',
         name: 'daily-operations',
         component: () => import('@/pages/daily/DailyOperationsPlannedPage.vue'),

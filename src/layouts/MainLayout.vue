@@ -487,6 +487,12 @@ const visibleGroups = computed<MenuGroup[]>(() => {
           badgeColor: 'negative',
           roles: ALL_ROLES,
         },
+        {
+          label: '照片紀錄',
+          icon: 'photo_camera',
+          to: '/photos',
+          roles: ALL_ROLES,
+        },
       ],
     },
     {

@@ -26,6 +26,8 @@ import {
   stageRegulationUpdateDiff,
   type RegulationUpdateCandidateInput,
 } from './services/versionGovernanceService';
+import { cleanupOrphanR2Photos, handlePhotoRoutes } from './services/photoRoutes';
+import { handleContractorWorkerRoutes } from './services/contractorWorkerRoutes';
 
 const VALID_FEEDBACK = new Set<QueryFeedbackType>([
   'HELPFUL',
@@ -111,6 +113,24 @@ export default {
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
 
     try {
+      // 0. Day 2 Site Photo Records, R2 Assets & Before/After Comparisons
+      const photoResponse = await handlePhotoRoutes(request, env, url, pathname, corsHeaders);
+      if (photoResponse) {
+        return photoResponse;
+      }
+
+      // 0b. Day 3 Contractors, Workers, Qualifications & Attendance API
+      const cwResponse = await handleContractorWorkerRoutes(
+        request,
+        env,
+        url,
+        pathname,
+        corsHeaders
+      );
+      if (cwResponse) {
+        return cwResponse;
+      }
+
       // =====================================================================
       // PUBLIC READ-ONLY ENDPOINTS
       // =====================================================================
@@ -128,6 +148,10 @@ export default {
             environment: env.ENVIRONMENT || 'development',
             llmConfigured: Boolean(env.LLM_API_KEY?.trim()),
             adminAuthConfigured: Boolean(env.ADMIN_API_TOKEN?.trim()),
+            photoAuthConfigured: Boolean(
+              env.DEMO_PHOTO_API_TOKEN?.trim() || env.ADMIN_API_TOKEN?.trim()
+            ),
+            r2BucketConfigured: Boolean(env.PHOTOS_BUCKET),
             llmProvider: env.LLM_PROVIDER || 'openai',
             regulationsCount: regulations.length,
             verifiedRequirementsCount: verifiedReqs.length,
@@ -1336,6 +1360,11 @@ export default {
       await repo.purgeExpiredQueryLogs();
     } catch {
       // Non-fatal scheduled cleanup
+    }
+    try {
+      await cleanupOrphanR2Photos(env);
+    } catch {
+      // Non-fatal R2 orphan cleanup
     }
   },
 };

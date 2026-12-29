@@ -6,6 +6,29 @@
     >
       <template #actions>
         <q-btn-toggle
+          v-model="dataSourceMode"
+          no-caps
+          unelevated
+          toggle-color="teal-8"
+          color="white"
+          text-color="grey-8"
+          class="ss-card"
+          :options="[
+            { label: '雲端同步（與 APP 共享 D1）', value: 'live', icon: 'cloud_sync' },
+            { label: '本機管理沙盒', value: 'sandbox', icon: 'science' },
+          ]"
+        />
+        <q-btn
+          v-if="dataSourceMode === 'live'"
+          outline
+          color="primary"
+          icon="refresh"
+          label="重新整理"
+          :loading="liveLoading"
+          @click="loadLiveContractors"
+        />
+        <q-btn-toggle
+          v-if="dataSourceMode === 'sandbox'"
           v-model="viewMode"
           no-caps
           unelevated
@@ -19,7 +42,7 @@
           ]"
         />
         <q-btn
-          v-if="auth.canManageContractors"
+          v-if="dataSourceMode === 'sandbox' && auth.canManageContractors"
           unelevated
           color="primary"
           icon="add"
@@ -28,6 +51,186 @@
         />
       </template>
     </PageHeader>
+
+    <!-- Live Shared D1 Mode (Synced 1:1 with SafeSite Mobile APP) -->
+    <template v-if="dataSourceMode === 'live'">
+      <div class="ss-card q-pa-sm q-px-md q-mb-md bg-teal-1" style="border-color: #99f6e4">
+        <div class="row items-center justify-between q-gutter-sm">
+          <div class="row items-center q-gutter-sm text-teal-10 text-body2">
+            <q-icon name="sync" color="teal-8" size="20px" />
+            <span>
+              <b>APP 與 Web 共享雲端 D1 示範資料庫</b>（統計日 {{ liveDateTaipei || 'Asia/Taipei' }}）— APP 辦理進場／離場後，點選「重新整理」即可檢視一致的今日進場與目前在場人數。
+            </span>
+          </div>
+          <q-badge color="teal-8" label="Demo 公開唯讀" />
+        </div>
+      </div>
+
+      <div class="ss-card q-pa-md q-mb-md">
+        <div class="row q-col-gutter-sm items-center">
+          <div class="col-12 col-sm-5 col-md-4">
+            <q-input
+              v-model="liveSearchText"
+              outlined
+              dense
+              clearable
+              placeholder="搜尋公司名稱、工程類別或聯絡窗口..."
+              @keyup.enter="loadLiveContractors"
+            >
+              <template #prepend><q-icon name="search" /></template>
+            </q-input>
+          </div>
+          <div class="col-6 col-sm-4 col-md-3">
+            <q-select
+              v-model="liveZoneFilter"
+              :options="liveZoneOptions"
+              emit-value
+              map-options
+              outlined
+              dense
+              label="負責工區"
+              @update:model-value="loadLiveContractors"
+            />
+          </div>
+          <div class="col-auto">
+            <q-btn unelevated color="primary" dense class="q-px-md" label="查詢" :loading="liveLoading" @click="loadLiveContractors" />
+          </div>
+          <q-space />
+          <div class="col-auto text-caption text-grey-7">
+            共 {{ liveContractors.length }} 家承攬商（雲端 D1）
+          </div>
+        </div>
+      </div>
+
+      <div v-if="liveError" class="ss-card q-pa-md q-mb-md bg-red-1 text-negative">
+        無法連線至雲端 Worker API：{{ liveError }}
+        <q-btn flat dense color="negative" label="重試" class="q-ml-sm" @click="loadLiveContractors" />
+      </div>
+
+      <div class="ss-card">
+        <q-table
+          flat
+          class="ss-table-clean"
+          :rows="liveContractors"
+          :columns="liveColumns"
+          row-key="id"
+          :loading="liveLoading"
+          :pagination="{ rowsPerPage: 10 }"
+        >
+          <template #body-cell-companyName="props">
+            <q-td :props="props">
+              <div class="text-weight-bold text-primary cursor-pointer" @click="openLiveDetail(props.row.id)">
+                {{ props.row.companyName }}
+              </div>
+              <div class="text-caption text-grey-6 ss-mono">
+                {{ props.row.code }} · {{ props.row.engineeringCategory }}
+              </div>
+            </q-td>
+          </template>
+          <template #body-cell-attendance="props">
+            <q-td :props="props" class="text-center">
+              <span class="text-weight-bold text-positive">{{ props.row.currentlyOnSiteCount }}</span>
+              <span class="text-grey-6"> 在場 / 今日 {{ props.row.todayAttendanceCount }} 人</span>
+              <div class="text-caption text-grey-6">登錄 {{ props.row.totalWorkersCount }} 人</div>
+            </q-td>
+          </template>
+          <template #body-cell-defects="props">
+            <q-td :props="props" class="text-center">
+              <q-badge
+                :color="props.row.pendingDefectCount > 0 ? 'amber-8' : 'positive'"
+                :label="`待改善 ${props.row.pendingDefectCount}`"
+              />
+            </q-td>
+          </template>
+          <template #body-cell-safetyStatus="props">
+            <q-td :props="props">
+              <q-badge
+                :color="props.row.safetyStatus === 'ALERT' ? 'negative' : props.row.safetyStatus === 'CAUTION' ? 'warning' : 'positive'"
+                :label="props.row.safetyStatus === 'ALERT' ? '高風險警示' : props.row.safetyStatus === 'CAUTION' ? '需加強注意' : '管理正常'"
+              />
+            </q-td>
+          </template>
+          <template #body-cell-actions="props">
+            <q-td :props="props" class="text-right">
+              <q-btn flat dense size="sm" color="primary" icon="visibility" label="詳細" @click="openLiveDetail(props.row.id)" />
+              <q-btn
+                flat
+                dense
+                size="sm"
+                color="teal-8"
+                icon="photo_library"
+                label="照片"
+                :to="{ path: '/photos', query: { contractorId: props.row.id } }"
+              />
+            </q-td>
+          </template>
+        </q-table>
+      </div>
+
+      <!-- Live Contractor Detail Dialog -->
+      <q-dialog v-model="liveDetailOpen">
+        <q-card style="width: 780px; max-width: 95vw">
+          <q-card-section class="row items-center justify-between bg-grey-1 q-py-sm">
+            <div>
+              <div class="text-subtitle1 text-weight-bold">{{ liveDetail?.companyName || '承攬商詳細資料' }}</div>
+              <div v-if="liveDetail" class="text-caption text-grey-7">
+                {{ liveDetail.code }} · {{ liveDetail.engineeringCategory }} · {{ liveDetail.primaryZoneName }}
+              </div>
+            </div>
+            <q-btn flat round dense icon="close" v-close-popup />
+          </q-card-section>
+          <q-separator />
+          <q-card-section v-if="liveDetailLoading" class="text-center q-pa-lg">
+            <q-spinner color="primary" size="32px" />
+          </q-card-section>
+          <q-card-section v-else-if="liveDetail" class="q-gutter-md" style="max-height: 72vh; overflow-y: auto">
+            <div class="row q-col-gutter-sm text-body2">
+              <div class="col-12 col-sm-6"><b>聯絡窗口：</b>{{ liveDetail.contactPerson }}（{{ liveDetail.contactOfficeExt }}）</div>
+              <div class="col-12 col-sm-6"><b>職安業務主管：</b>{{ liveDetail.safetyOfficerName }}</div>
+              <div class="col-12 col-sm-6"><b>合約期間：</b>{{ liveDetail.contractPeriod }}</div>
+              <div class="col-12 col-sm-6"><b>今日進場／目前在場：</b>{{ liveDetail.todayAttendanceCount }} 人 ／ {{ liveDetail.currentlyOnSiteCount }} 人</div>
+              <div class="col-12"><b>承攬工程：</b>{{ liveDetail.scopeOfWork }}</div>
+            </div>
+            <q-separator />
+            <div>
+              <div class="text-subtitle2 text-weight-bold q-mb-xs">教育訓練及證照摘要（{{ liveDetail.qualificationSummary.ruleVersion }}）</div>
+              <div class="row q-gutter-sm">
+                <q-badge color="positive" :label="`符合示範條件 ${liveDetail.qualificationSummary.meetsDemoCriteria}`" />
+                <q-badge color="warning" :label="`待確認／資料不足 ${liveDetail.qualificationSummary.pendingOrInsufficient}`" />
+                <q-badge color="negative" :label="`證照過期 ${liveDetail.qualificationSummary.certExpired}`" />
+                <q-badge color="red-10" :label="`停止進場 ${liveDetail.qualificationSummary.entryBanned}`" />
+              </div>
+            </div>
+            <div>
+              <div class="text-subtitle2 text-weight-bold q-mb-xs">所屬人員及進場狀態（共 {{ liveDetail.workers.length }} 人）</div>
+              <q-list dense bordered separator class="rounded-borders">
+                <q-item v-for="w in liveDetail.workers.slice(0, 12)" :key="w.id">
+                  <q-item-section>
+                    <q-item-label class="text-weight-medium">{{ w.name }} <span class="text-caption text-grey-6 ss-mono">{{ w.workerCode }}</span></q-item-label>
+                    <q-item-label caption>{{ w.trade }} · {{ w.assignedZoneName }}</q-item-label>
+                  </q-item-section>
+                  <q-item-section side>
+                    <div class="row items-center q-gutter-xs">
+                      <q-badge
+                        :color="w.attendanceStatus === 'ON_SITE' ? (w.isCrossMidnightOnSite ? 'deep-orange' : 'positive') : 'grey-6'"
+                        :label="w.attendanceStatus === 'ON_SITE' ? (w.isCrossMidnightOnSite ? '跨夜在場' : '在場中') : w.attendanceStatus === 'CHECKED_OUT' ? '已離場' : '未進場'"
+                      />
+                      <q-badge
+                        :color="QUALIFICATION_STATUS_META[w.qualification.status].color"
+                        :label="w.qualification.label"
+                      />
+                    </div>
+                  </q-item-section>
+                </q-item>
+              </q-list>
+            </div>
+          </q-card-section>
+        </q-card>
+      </q-dialog>
+    </template>
+
+    <!-- Original Sandbox Management Mode -->
+    <template v-else>
 
     <!-- Search & Filter Bar -->
     <div class="ss-card q-pa-md q-mb-md">
@@ -346,11 +549,12 @@
 
     <!-- 6-Tab Contractor Detail Dialog -->
     <ContractorDetailDialog v-model="detailOpen" :contractor="selectedContractor" />
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useQuasar, type QTableColumn } from 'quasar';
 import type { Contractor, ContractorStatus, ContractorTier } from '@/types';
 import { useAuthStore } from '@/stores/authStore';
@@ -358,6 +562,13 @@ import { usePlatformStore } from '@/stores/platformStore';
 import { CONTRACTOR_STATUS_META, CONTRACTOR_TIER_LABELS } from '@/constants/safety';
 import { isDefectOverdue } from '@/utils/defectStateMachine';
 import { offsetDateOnly } from '@/utils/date';
+import {
+  contractorWorkerApiService,
+  QUALIFICATION_STATUS_META,
+  type LiveContractorDetail,
+  type LiveContractorItem,
+  type LiveZoneOption,
+} from '@/services/contractorWorkerApiService';
 import PageHeader from '@/components/common/PageHeader.vue';
 import StatusBadge from '@/components/common/StatusBadge.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
@@ -366,6 +577,71 @@ import ContractorDetailDialog from './ContractorDetailDialog.vue';
 const $q = useQuasar();
 const auth = useAuthStore();
 const store = usePlatformStore();
+
+const dataSourceMode = ref<'live' | 'sandbox'>('live');
+const liveLoading = ref(false);
+const liveError = ref('');
+const liveDateTaipei = ref('');
+const liveSearchText = ref('');
+const liveZoneFilter = ref('ALL');
+const liveZones = ref<LiveZoneOption[]>([]);
+const liveContractors = ref<LiveContractorItem[]>([]);
+const liveDetailOpen = ref(false);
+const liveDetailLoading = ref(false);
+const liveDetail = ref<LiveContractorDetail | null>(null);
+
+const liveZoneOptions = computed(() => [
+  { label: '全部工區', value: 'ALL' },
+  ...liveZones.value.map((z) => ({ label: z.name, value: z.id })),
+]);
+
+const liveColumns: QTableColumn[] = [
+  { name: 'companyName', label: '承攬商名稱 / 工程類別', field: 'companyName', align: 'left', sortable: true },
+  { name: 'zone', label: '主要工區', field: 'primaryZoneName', align: 'left' },
+  { name: 'contact', label: '聯絡窗口 / 職安主管', field: (r: LiveContractorItem) => `${r.contactPerson} / ${r.safetyOfficerName}`, align: 'left' },
+  { name: 'attendance', label: '在場 / 今日進場', field: 'currentlyOnSiteCount', align: 'center' },
+  { name: 'defects', label: '待改善缺失', field: 'pendingDefectCount', align: 'center' },
+  { name: 'safetyStatus', label: '安全管理狀態', field: 'safetyStatus', align: 'left' },
+  { name: 'actions', label: '操作', field: 'id', align: 'right' },
+];
+
+async function loadLiveContractors() {
+  liveLoading.value = true;
+  liveError.value = '';
+  try {
+    const res = await contractorWorkerApiService.listContractors({
+      page: 1,
+      pageSize: 50,
+      zoneId: liveZoneFilter.value,
+      q: liveSearchText.value,
+    });
+    liveContractors.value = res.contractors;
+    liveZones.value = res.zones;
+    liveDateTaipei.value = res.dateTaipei;
+  } catch (err) {
+    liveError.value = err instanceof Error ? err.message : '載入雲端承攬商資料失敗';
+  } finally {
+    liveLoading.value = false;
+  }
+}
+
+async function openLiveDetail(id: string) {
+  liveDetailOpen.value = true;
+  liveDetailLoading.value = true;
+  liveDetail.value = null;
+  try {
+    const res = await contractorWorkerApiService.getContractorDetail(id);
+    liveDetail.value = res.contractor;
+  } catch (err) {
+    $q.notify({ type: 'negative', message: err instanceof Error ? err.message : '無法讀取承攬商詳情' });
+  } finally {
+    liveDetailLoading.value = false;
+  }
+}
+
+onMounted(() => {
+  void loadLiveContractors();
+});
 
 const viewMode = ref<'list' | 'tree'>('list');
 const searchText = ref('');

@@ -581,8 +581,42 @@ export interface D1DatabaseLike {
   prepare(query: string): D1PreparedStatementLike;
 }
 
+export interface R2ObjectBodyLike {
+  key: string;
+  size: number;
+  etag?: string;
+  httpMetadata?: {
+    contentType?: string;
+    cacheControl?: string;
+  };
+  customMetadata?: Record<string, string>;
+  body: ReadableStream<Uint8Array>;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export interface R2ListResultLike {
+  objects: Array<{ key: string; size: number; uploaded?: Date }>;
+  truncated: boolean;
+  cursor?: string;
+}
+
+export interface R2BucketLike {
+  get(key: string): Promise<R2ObjectBodyLike | null>;
+  put(
+    key: string,
+    value: ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array> | string,
+    options?: {
+      httpMetadata?: { contentType?: string; cacheControl?: string };
+      customMetadata?: Record<string, string>;
+    }
+  ): Promise<unknown>;
+  delete(keys: string | string[]): Promise<void>;
+  list(options?: { prefix?: string; cursor?: string; limit?: number }): Promise<R2ListResultLike>;
+}
+
 export interface WorkerEnv {
   DB: D1DatabaseLike;
+  PHOTOS_BUCKET?: R2BucketLike;
   ENVIRONMENT?: string;
   ALLOWED_ORIGINS?: string;
   LLM_PROVIDER?: string;
@@ -595,5 +629,9 @@ export interface WorkerEnv {
   RATE_LIMIT_MAX_REQUESTS?: string;
   RATE_LIMIT_WINDOW_SEC?: string;
   ADMIN_API_TOKEN?: string;
+  DEMO_PHOTO_API_TOKEN?: string;
+  PHOTO_MAX_SIZE_BYTES?: string;
+  PHOTO_UPLOAD_RATE_LIMIT?: string;
+  PHOTO_UPLOAD_WINDOW_SEC?: string;
   QUERY_LOG_RETENTION_DAYS?: string;
 }

@@ -99,8 +99,9 @@ export function buildCorsHeaders(origin: string | null, allowedOriginsRaw?: stri
 
   return {
     'Access-Control-Allow-Origin': allowOrigin,
-    'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-SafeSite-Client',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers':
+      'Content-Type, Authorization, X-Admin-Token, X-Photo-Token, X-SafeSite-Client, X-SafeSite-User, X-Idempotency-Key',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };

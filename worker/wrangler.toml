@@ -14,6 +14,16 @@ MAX_QUERY_LENGTH = "300"
 RATE_LIMIT_MAX_REQUESTS = "30"
 RATE_LIMIT_WINDOW_SEC = "60"
 QUERY_LOG_RETENTION_DAYS = "90"
+PHOTO_MAX_SIZE_BYTES = "5242880"
+PHOTO_UPLOAD_RATE_LIMIT = "20"
+PHOTO_UPLOAD_WINDOW_SEC = "60"
+
+# Isolated Demo R2 Bucket (never public read/write; accessed strictly via Worker Binding)
+# Create before remote deploy: npx wrangler r2 bucket create safesite-photos-demo
+[[r2_buckets]]
+binding = "PHOTOS_BUCKET"
+bucket_name = "safesite-photos-demo"
+preview_bucket_name = "safesite-photos-demo"
 
 # Weekly maintenance cron (Monday 02:00 UTC): purges expired anonymous query logs.
 # Never auto-activates unverified regulation versions.
@@ -45,6 +55,9 @@ binding = "DB"
 database_name = "safesite-regulations-staging"
 database_id = "REPLACE_WITH_STAGING_D1_DATABASE_ID"
 migrations_dir = "migrations"
+[[env.staging.r2_buckets]]
+binding = "PHOTOS_BUCKET"
+bucket_name = "safesite-photos-staging"
 
 [env.production]
 name = "safesite-regulation-worker-prod"
@@ -63,3 +76,6 @@ binding = "DB"
 database_name = "safesite-regulations"
 database_id = "REPLACE_WITH_PRODUCTION_D1_DATABASE_ID"
 migrations_dir = "migrations"
+[[env.production.r2_buckets]]
+binding = "PHOTOS_BUCKET"
+bucket_name = "safesite-photos-prod"
