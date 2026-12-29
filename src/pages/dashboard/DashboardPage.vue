@@ -82,58 +82,54 @@
             :class="`ss-esg-card--${kpi.status.toLowerCase()}`"
             @click="openKpiDetail(kpi.code)"
           >
-            <div>
+            <div class="ss-esg-card-body">
               <!-- Card Header: Full Metric Title (NO truncation) + Traffic Light Status Pill -->
-              <div class="row items-start justify-between q-col-gutter-xs q-mb-sm">
-                <div class="col text-body2 text-weight-bold text-grey-10 ss-esg-name">
+              <div class="ss-esg-head q-mb-sm">
+                <div class="text-body2 text-weight-bold text-grey-10 ss-esg-name">
                   {{ kpi.name }}
                 </div>
-                <div class="col-auto">
+                <span
+                  class="ss-light-pill"
+                  :style="{
+                    backgroundColor: TRAFFIC_LIGHT_META[kpi.status].bgHex,
+                    color: TRAFFIC_LIGHT_META[kpi.status].textHex,
+                  }"
+                >
                   <span
-                    class="ss-light-pill"
-                    :style="{
-                      backgroundColor: TRAFFIC_LIGHT_META[kpi.status].bgHex,
-                      color: TRAFFIC_LIGHT_META[kpi.status].textHex,
-                    }"
-                  >
-                    <span
-                      class="ss-light-dot"
-                      :style="{ backgroundColor: TRAFFIC_LIGHT_META[kpi.status].dotHex }"
-                    />
-                    {{ kpi.statusLabel }}
-                  </span>
-                </div>
+                    class="ss-light-dot"
+                    :style="{ backgroundColor: TRAFFIC_LIGHT_META[kpi.status].dotHex }"
+                  />
+                  {{ kpi.statusLabel }}
+                </span>
               </div>
 
               <!-- Primary Metric Value + Target & Delta -->
-              <div class="row items-end justify-between q-col-gutter-sm q-mb-xs">
-                <div class="col-auto">
-                  <div class="row items-baseline q-gutter-xs no-wrap">
-                    <span
-                      class="ss-esg-value ss-mono"
-                      :style="{ color: TRAFFIC_LIGHT_META[kpi.status].textHex }"
-                    >
-                      {{ kpi.displayValue }}
-                    </span>
-                    <span v-if="kpi.value !== null" class="text-caption text-weight-medium text-grey-7">
-                      {{ kpi.unit }}
-                    </span>
-                  </div>
+              <div class="ss-esg-main-row q-mb-xs">
+                <div class="row items-baseline q-gutter-xs no-wrap">
+                  <span
+                    class="ss-esg-value ss-mono"
+                    :style="{ color: TRAFFIC_LIGHT_META[kpi.status].textHex }"
+                  >
+                    {{ kpi.displayValue }}
+                  </span>
+                  <span v-if="kpi.value !== null" class="text-caption text-weight-medium text-grey-7">
+                    {{ kpi.unit }}
+                  </span>
                 </div>
-                <div class="col-auto text-right">
+                <div class="ss-esg-targets">
                   <div class="text-caption text-weight-bold text-grey-9">{{ kpi.target2026Label }}</div>
                   <div class="text-caption text-grey-6" style="font-size: 11px">{{ kpi.target2030Label }}</div>
                 </div>
               </div>
 
               <!-- Inline Compact Sparkline -->
-              <div class="q-my-xs">
+              <div class="q-my-xs ss-spark-wrap">
                 <EChartBox :option="buildSparklineOption(kpi)" height="52px" />
               </div>
             </div>
 
             <!-- Card Footer: Delta + Period + Drill-down Hint -->
-            <div class="row items-center justify-between text-caption text-grey-7 q-pt-xs ss-esg-footer">
+            <div class="ss-esg-footer text-caption text-grey-7 q-pt-xs">
               <span>對比 {{ kpi.previousPeriodLabel }}：<b>{{ kpi.deltaDisplay }}</b></span>
               <span class="text-primary text-weight-medium row items-center no-wrap">
                 {{ kpi.periodLabel }} <q-icon name="chevron_right" size="15px" />
@@ -680,11 +676,40 @@ onMounted(() => {
 }
 .ss-esg-card {
   border-top: 4px solid #cbd5e1;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
 .ss-esg-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+}
+.ss-esg-card-body {
+  min-width: 0;
+  width: 100%;
+}
+.ss-esg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ss-esg-main-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ss-esg-targets {
+  text-align: right;
+}
+.ss-spark-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
 }
 .ss-esg-card--green {
   border-top-color: #16a34a;
@@ -701,6 +726,8 @@ onMounted(() => {
 .ss-esg-name {
   line-height: 1.35;
   word-break: break-word;
+  flex: 1 1 140px;
+  min-width: 0;
 }
 .ss-esg-value {
   font-size: 32px;
@@ -709,8 +736,20 @@ onMounted(() => {
   letter-spacing: -0.02em;
 }
 .ss-esg-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   border-top: 1px solid #e2e8f0;
   gap: 6px;
+}
+@media (max-width: 600px) {
+  .ss-esg-value {
+    font-size: 26px;
+  }
+  .ss-esg-targets {
+    text-align: left;
+  }
 }
 .ss-light-pill {
   display: inline-flex;

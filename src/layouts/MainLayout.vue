@@ -168,6 +168,7 @@
             dense
             options-dense
             bg-color="grey-1"
+            class="gt-xs"
             style="min-width: 155px"
             aria-label="切換施工工區"
             @update:model-value="auth.setZone"
@@ -192,6 +193,7 @@
             dense
             options-dense
             bg-color="amber-1"
+            class="gt-sm"
             style="min-width: 160px"
             aria-label="切換示範承攬商"
             @update:model-value="auth.setContractorScope"
@@ -210,6 +212,7 @@
             outlined
             dense
             options-dense
+            class="gt-sm"
             style="min-width: 195px"
             aria-label="切換 Demo 工安分級視角"
             @update:model-value="onRoleChange"

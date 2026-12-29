@@ -38,6 +38,12 @@ body,
   margin: 0 auto;
 }
 
+@media (max-width: 600px) {
+  .ss-page {
+    padding: 12px 12px 24px;
+  }
+}
+
 .ss-card {
   background: var(--ss-card-bg);
   border: 1px solid var(--ss-border);
