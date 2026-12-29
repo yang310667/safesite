@@ -113,12 +113,48 @@
           @click="leftDrawerOpen = !leftDrawerOpen"
         />
 
-        <!-- Site & WorkZone Switcher -->
+        <!-- Region, Site & WorkZone Switcher -->
         <div class="row items-center q-gutter-sm no-wrap">
-          <q-icon name="domain" color="primary" size="20px" class="gt-xs" />
+          <q-badge
+            v-if="auth.isDemoSession"
+            color="amber-9"
+            text-color="white"
+            label="示範環境"
+            class="q-px-sm q-py-xs text-weight-bold"
+          />
+
+          <q-select
+            v-if="auth.authorizedRegions.length > 1"
+            :model-value="auth.activeRegion.id"
+            :options="regionSwitchOptions"
+            emit-value
+            map-options
+            outlined
+            dense
+            options-dense
+            bg-color="teal-1"
+            style="min-width: 112px"
+            aria-label="切換授權區域"
+            @update:model-value="onRegionSwitch"
+          >
+            <template #prepend>
+              <q-icon name="public" size="16px" color="primary" />
+            </template>
+          </q-select>
+          <q-chip
+            v-else
+            dense
+            outline
+            color="primary"
+            icon="public"
+            class="text-weight-bold q-ma-none"
+          >
+            {{ auth.activeRegion.name }}
+          </q-chip>
+
           <div class="gt-sm">
-            <div class="text-caption text-grey-6" style="line-height: 1.1">新建廠專案工地</div>
-            <div class="text-body2 text-weight-bold text-grey-9">
+            <div class="text-caption text-grey-6" style="line-height: 1.1">目前工地</div>
+            <div class="text-body2 text-weight-bold text-grey-9 ellipsis" style="max-width: 240px">
               {{ currentSiteName }}
             </div>
           </div>
@@ -132,7 +168,7 @@
             dense
             options-dense
             bg-color="grey-1"
-            style="min-width: 170px"
+            style="min-width: 155px"
             aria-label="切換施工工區"
             @update:model-value="auth.setZone"
           >
@@ -144,10 +180,10 @@
 
         <q-space />
 
-        <!-- Right Controls: Contractor Scope, Three-Tier Role Switcher, Action Bell, User, Clock -->
+        <!-- Right Controls: Demo Perspective Switcher (Demo Only), Bell, User + System Role, Logout, Clock -->
         <div class="row items-center q-gutter-sm no-wrap">
           <q-select
-            v-if="auth.isContractor"
+            v-if="auth.isContractor && auth.isDemoSession"
             :model-value="auth.activeContractorId"
             :options="contractorScopeOptions"
             emit-value
@@ -156,7 +192,7 @@
             dense
             options-dense
             bg-color="amber-1"
-            style="min-width: 170px"
+            style="min-width: 160px"
             aria-label="切換示範承攬商"
             @update:model-value="auth.setContractorScope"
           >
@@ -166,6 +202,7 @@
           </q-select>
 
           <q-select
+            v-if="auth.isDemoSession"
             :model-value="displayRoleValue"
             :options="roleOptions"
             emit-value
@@ -173,8 +210,8 @@
             outlined
             dense
             options-dense
-            style="min-width: 215px"
-            aria-label="切換 Demo 管理層級角色"
+            style="min-width: 195px"
+            aria-label="切換 Demo 工安分級視角"
             @update:model-value="onRoleChange"
           >
             <template #prepend>
@@ -234,7 +271,7 @@
           <div class="row items-center no-wrap gt-xs">
             <q-avatar
               size="30px"
-              :color="ROLE_LABELS[auth.activeRole].color"
+              :color="systemRoleBadgeColor"
               text-color="white"
               class="text-weight-bold"
             >
@@ -245,12 +282,23 @@
                 {{ auth.currentUser.displayName }}
               </div>
               <div class="text-caption text-grey-6" style="font-size: 11px; line-height: 1.1">
-                {{ ROLE_LABELS[auth.activeRole].shortLabel }}
+                {{ systemRoleLabel }}
               </div>
             </div>
           </div>
 
-          <div class="gt-lg text-right ss-mono text-grey-7 q-pl-sm" style="font-size: 12px; line-height: 1.2">
+          <q-btn
+            flat
+            dense
+            no-caps
+            color="grey-8"
+            icon="logout"
+            label="登出"
+            class="q-px-xs"
+            @click="handleLogout"
+          />
+
+          <div class="gt-lg text-right ss-mono text-grey-7 q-pl-xs" style="font-size: 12px; line-height: 1.2">
             <div>{{ clockDate }}</div>
             <div class="text-weight-bold text-grey-9">{{ clockTime }}</div>
           </div>
@@ -300,9 +348,11 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useQuasar } from 'quasar';
 import { useRoute, useRouter } from 'vue-router';
 import type { Role } from '@/types';
+import { SYSTEM_ROLE_META, type RegionCode } from '@/types/auth';
 import { HEADER_SWITCHABLE_ROLES, ROLE_LABELS } from '@/constants/safety';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
+import { useRiskAssessmentStore } from '@/stores/riskAssessmentStore';
 import { useDashboardMetrics } from '@/composables/useDashboardMetrics';
 import { regulationApiService } from '@/services/regulationApiService';
 
@@ -311,6 +361,7 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const store = usePlatformStore();
+const riskStore = useRiskAssessmentStore();
 const metrics = useDashboardMetrics();
 
 const leftDrawerOpen = ref(true);
@@ -357,8 +408,29 @@ onBeforeUnmount(() => {
 });
 
 const currentSiteName = computed(
-  () => store.sites.find((s) => s.id === auth.activeSiteId)?.name ?? '新竹先進製程晶圓廠新建工程'
+  () =>
+    store.sites.find((s) => s.id === auth.activeSiteId)?.name ??
+    auth.activeRegion.siteName ??
+    '新竹先進製程晶圓廠新建工程'
 );
+
+const regionSwitchOptions = computed(() =>
+  auth.authorizedRegions.map((r) => ({ label: r.name, value: r.id }))
+);
+
+const systemRoleLabel = computed(() => {
+  if (auth.systemRole && SYSTEM_ROLE_META[auth.systemRole]) {
+    return SYSTEM_ROLE_META[auth.systemRole].label;
+  }
+  return ROLE_LABELS[auth.activeRole].shortLabel;
+});
+
+const systemRoleBadgeColor = computed(() => {
+  if (auth.systemRole && SYSTEM_ROLE_META[auth.systemRole]) {
+    return SYSTEM_ROLE_META[auth.systemRole].color;
+  }
+  return ROLE_LABELS[auth.activeRole].color;
+});
 
 const zoneOptions = computed(() => [
   { label: '全部工區 (All Zones)', value: 'ALL' },
@@ -397,7 +469,6 @@ const NON_CONTRACTOR_ROLES: Role[] = [
   'TIER2_SAFETY_MANAGER',
   'TIER3_OWNER_MANAGER',
 ];
-const APPROVER_ROLES: Role[] = ['ADMIN', 'EHS_OFFICER', 'TIER2_SAFETY_MANAGER'];
 
 interface MenuItem {
   label: string;
@@ -523,7 +594,7 @@ const visibleGroups = computed<MenuGroup[]>(() => {
           label: '系統設定',
           icon: 'settings',
           to: '/settings',
-          roles: APPROVER_ROLES,
+          roles: ALL_ROLES,
         },
       ],
     },
@@ -547,12 +618,35 @@ const visiblePlannedItems = computed<MenuItem[]>(() => {
   return items.filter((it) => it.roles.includes(auth.activeRole));
 });
 
+async function onRegionSwitch(regionId: RegionCode) {
+  if (!auth.switchRegion(regionId)) return;
+  await Promise.all([store.hydrate(), riskStore.hydrate(true)]);
+  $q.notify({
+    type: 'info',
+    position: 'top',
+    message: `已切換至「${auth.activeRegion.name}」— ${auth.activeRegion.siteName}`,
+    timeout: 2200,
+  });
+}
+
+async function handleLogout() {
+  await auth.logout();
+  $q.notify({
+    type: 'info',
+    position: 'top',
+    message: '已安全登出並撤銷工作階段',
+    timeout: 2000,
+  });
+  await router.replace('/login');
+}
+
 function onRoleChange(role: Role) {
+  if (!auth.isDemoSession) return;
   auth.setRole(role);
   $q.notify({
     type: 'info',
     position: 'top',
-    message: `已切換 Demo 角色：${ROLE_LABELS[role].label}`,
+    message: `已切換示範環境視角：${ROLE_LABELS[role].label}（不影響正式後端權限）`,
     timeout: 2200,
   });
   if (route.path === '/settings' && !auth.canManageSettings) {

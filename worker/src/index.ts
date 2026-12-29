@@ -12,6 +12,19 @@ import { buildCorsHeaders, checkRateLimit, verifyAdminAuth } from './security';
 import { D1RegulationRepository } from './repositories/regulationRepository';
 import { D1RiskAssessmentRepository } from './repositories/riskAssessmentRepository';
 import { D1AiEvalRepository } from './repositories/aiEvalRepository';
+import { D1AuthRepository, type RegionCode, type SystemRoleCode } from './repositories/authRepository';
+import {
+  authenticateSessionToken,
+  changeOwnPassword,
+  createUserByAdmin,
+  enforceBusinessDataScope,
+  extractBearerToken,
+  listUsersForAdmin,
+  loginUser,
+  logoutSessionToken,
+  resetPasswordByAdmin,
+  updateUserByAdmin,
+} from './services/authService';
 import { executeEvalBatch, type SingleEvalResult } from './services/aiEvalEngine';
 import { executeRegulationQuery } from './services/regulationQueryPipeline';
 import { buildVerifiedHighlights } from './services/semanticHighlighter';
@@ -748,7 +761,216 @@ export default {
         return jsonResponse(result, result.status === 'error' ? 400 : 200, corsHeaders);
       }
 
-      // 9b. Day 7.5 Risk Matrix Assessment & Case Records (Read-only D1 Demo API; anonymous writes strictly blocked!)
+      // =====================================================================
+      // AUTHENTICATION, RBAC & ACCOUNT MANAGEMENT ENDPOINTS
+      // =====================================================================
+
+      // GET /api/regions (Public region list for Login screen; preserves Flutter compatibility)
+      if (request.method === 'GET' && pathname === '/api/regions') {
+        const authRepo = new D1AuthRepository(env.DB);
+        const regions = await authRepo.listRegions();
+        return jsonResponse({ regions }, 200, corsHeaders);
+      }
+
+      // POST /api/auth/login
+      if (request.method === 'POST' && pathname === '/api/auth/login') {
+        const clientIp =
+          request.headers.get('CF-Connecting-IP') ||
+          request.headers.get('X-Forwarded-For') ||
+          'local-client';
+        const rate = checkRateLimit(`login:${clientIp}`, 25, 60);
+        if (!rate.allowed) {
+          return jsonResponse(
+            { ok: false, error: `登入嘗試次數過多，請於 ${rate.retryAfterSec} 秒後再試。` },
+            429,
+            corsHeaders
+          );
+        }
+
+        let body: { username?: unknown; password?: unknown; regionId?: unknown };
+        try {
+          body = (await request.json()) as typeof body;
+        } catch {
+          return jsonResponse({ ok: false, error: '請提供有效之 JSON 登入格式。' }, 400, corsHeaders);
+        }
+
+        const authRepo = new D1AuthRepository(env.DB);
+        const res = await loginUser(authRepo, {
+          username: typeof body.username === 'string' ? body.username : '',
+          password: typeof body.password === 'string' ? body.password : '',
+          regionId: typeof body.regionId === 'string' ? body.regionId : undefined,
+          userAgent: request.headers.get('User-Agent') || '',
+        });
+        if (!res.ok) {
+          return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+        }
+        return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+      }
+
+      // POST /api/auth/logout
+      if (request.method === 'POST' && pathname === '/api/auth/logout') {
+        const authRepo = new D1AuthRepository(env.DB);
+        const token = extractBearerToken(request);
+        await logoutSessionToken(authRepo, token);
+        return jsonResponse({ ok: true, loggedOut: true }, 200, corsHeaders);
+      }
+
+      // GET /api/auth/me
+      if (request.method === 'GET' && pathname === '/api/auth/me') {
+        const authRepo = new D1AuthRepository(env.DB);
+        const authRes = await authenticateSessionToken(authRepo, extractBearerToken(request));
+        if (!authRes.ok) {
+          return jsonResponse({ ok: false, error: authRes.error }, authRes.status, corsHeaders);
+        }
+        return jsonResponse(
+          {
+            ok: true,
+            user: authRes.data.user,
+            authorizedRegions: authRes.data.authorizedRegions,
+            activeRegion: authRes.data.activeRegion,
+            permissions: authRes.data.permissions,
+            expiresAt: authRes.data.session.expiresAt,
+          },
+          200,
+          corsHeaders
+        );
+      }
+
+      // POST /api/auth/change-password
+      if (request.method === 'POST' && pathname === '/api/auth/change-password') {
+        const authRepo = new D1AuthRepository(env.DB);
+        const authRes = await authenticateSessionToken(authRepo, extractBearerToken(request));
+        if (!authRes.ok) {
+          return jsonResponse({ ok: false, error: authRes.error }, authRes.status, corsHeaders);
+        }
+        let body: { currentPassword?: unknown; newPassword?: unknown };
+        try {
+          body = (await request.json()) as typeof body;
+        } catch {
+          return jsonResponse({ ok: false, error: '無效的 JSON 格式。' }, 400, corsHeaders);
+        }
+        const res = await changeOwnPassword(authRepo, authRes.data, {
+          currentPassword: typeof body.currentPassword === 'string' ? body.currentPassword : '',
+          newPassword: typeof body.newPassword === 'string' ? body.newPassword : '',
+        });
+        if (!res.ok) {
+          return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+        }
+        return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+      }
+
+      // USER MANAGEMENT ENDPOINTS (/api/users, /api/users/:id, /api/users/:id/reset-password)
+      if (pathname === '/api/users' || pathname.startsWith('/api/users/')) {
+        const authRepo = new D1AuthRepository(env.DB);
+        const authRes = await authenticateSessionToken(authRepo, extractBearerToken(request));
+        if (!authRes.ok) {
+          return jsonResponse({ ok: false, error: authRes.error }, authRes.status, corsHeaders);
+        }
+
+        // GET /api/users
+        if (request.method === 'GET' && pathname === '/api/users') {
+          const res = await listUsersForAdmin(authRepo, authRes.data, {
+            regionId: (url.searchParams.get('regionId') || '').trim() || undefined,
+            roleCode: (url.searchParams.get('roleCode') || '').trim() || undefined,
+            status: (url.searchParams.get('status') || '').trim() || undefined,
+            q: (url.searchParams.get('q') || '').trim() || undefined,
+          });
+          if (!res.ok) {
+            return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+          }
+          return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+        }
+
+        // POST /api/users
+        if (request.method === 'POST' && pathname === '/api/users') {
+          let body: Record<string, unknown>;
+          try {
+            body = (await request.json()) as Record<string, unknown>;
+          } catch {
+            return jsonResponse({ ok: false, error: '無效的 JSON 格式。' }, 400, corsHeaders);
+          }
+          const res = await createUserByAdmin(authRepo, authRes.data, {
+            username: typeof body.username === 'string' ? body.username : '',
+            password: typeof body.password === 'string' ? body.password : '',
+            displayName: typeof body.displayName === 'string' ? body.displayName : '',
+            companyName: typeof body.companyName === 'string' ? body.companyName : '',
+            contractorId: typeof body.contractorId === 'string' ? body.contractorId : null,
+            roleCode: String(body.roleCode || '') as SystemRoleCode,
+            primaryRegionId: String(body.primaryRegionId || '') as RegionCode,
+            assignedRegionIds: Array.isArray(body.assignedRegionIds)
+              ? (body.assignedRegionIds.map(String) as RegionCode[])
+              : undefined,
+            primarySiteName:
+              typeof body.primarySiteName === 'string' ? body.primarySiteName : undefined,
+          });
+          if (!res.ok) {
+            return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+          }
+          return jsonResponse({ ok: true, ...res.data }, 201, corsHeaders);
+        }
+
+        // POST /api/users/:id/reset-password
+        const resetMatch = pathname.match(/^\/api\/users\/([^/]+)\/reset-password$/);
+        if (request.method === 'POST' && resetMatch) {
+          const targetId = decodeURIComponent(resetMatch[1]);
+          let body: { newPassword?: unknown };
+          try {
+            body = (await request.json()) as typeof body;
+          } catch {
+            return jsonResponse({ ok: false, error: '無效的 JSON 格式。' }, 400, corsHeaders);
+          }
+          const res = await resetPasswordByAdmin(
+            authRepo,
+            authRes.data,
+            targetId,
+            typeof body.newPassword === 'string' ? body.newPassword : ''
+          );
+          if (!res.ok) {
+            return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+          }
+          return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+        }
+
+        // PATCH /api/users/:id
+        const patchMatch = pathname.match(/^\/api\/users\/([^/]+)$/);
+        if (request.method === 'PATCH' && patchMatch) {
+          const targetId = decodeURIComponent(patchMatch[1]);
+          let body: Record<string, unknown>;
+          try {
+            body = (await request.json()) as Record<string, unknown>;
+          } catch {
+            return jsonResponse({ ok: false, error: '無效的 JSON 格式。' }, 400, corsHeaders);
+          }
+          const res = await updateUserByAdmin(authRepo, authRes.data, targetId, {
+            displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+            companyName: typeof body.companyName === 'string' ? body.companyName : undefined,
+            contractorId:
+              body.contractorId === null
+                ? null
+                : typeof body.contractorId === 'string'
+                  ? body.contractorId
+                  : undefined,
+            roleCode: typeof body.roleCode === 'string' ? (body.roleCode as SystemRoleCode) : undefined,
+            primaryRegionId:
+              typeof body.primaryRegionId === 'string'
+                ? (body.primaryRegionId as RegionCode)
+                : undefined,
+            assignedRegionIds: Array.isArray(body.assignedRegionIds)
+              ? (body.assignedRegionIds.map(String) as RegionCode[])
+              : undefined,
+            primarySiteName:
+              typeof body.primarySiteName === 'string' ? body.primarySiteName : undefined,
+            status:
+              body.status === 'ACTIVE' || body.status === 'DISABLED' ? body.status : undefined,
+          });
+          if (!res.ok) {
+            return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+          }
+          return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+        }
+      }
+
+      // 9b. Day 7.5 Risk Matrix Assessment & Case Records (Read-only D1 Demo API; server-enforced region & contractor isolation when authenticated!)
       if (pathname.startsWith('/api/risk/')) {
         if (request.method !== 'GET') {
           return jsonResponse(
@@ -762,20 +984,50 @@ export default {
         }
 
         const riskRepo = new D1RiskAssessmentRepository(env.DB);
+        const rawBearer = extractBearerToken(request);
+        let scopedRegionId: string | undefined = (url.searchParams.get('regionId') || '').trim().toUpperCase() || undefined;
+        let scopedContractorId: string | undefined = (url.searchParams.get('contractorId') || '').trim() || undefined;
+
+        // When authenticated, server strictly enforces user's authorized region & contractor scope!
+        if (rawBearer) {
+          const authRepo = new D1AuthRepository(env.DB);
+          const authRes = await authenticateSessionToken(authRepo, rawBearer);
+          if (!authRes.ok) {
+            return jsonResponse({ ok: false, error: authRes.error }, authRes.status, corsHeaders);
+          }
+          const scopeCheck = enforceBusinessDataScope(
+            authRes.data,
+            scopedRegionId,
+            scopedContractorId
+          );
+          if (!scopeCheck.ok) {
+            return jsonResponse({ ok: false, error: scopeCheck.error }, scopeCheck.status, corsHeaders);
+          }
+          scopedRegionId = scopeCheck.effectiveRegionId;
+          scopedContractorId = scopeCheck.effectiveContractorId;
+        } else {
+          // Preserve legacy unauthenticated compatibility (e.g. Flutter APP default Demo view -> NORTH)
+          scopedRegionId = scopedRegionId || 'NORTH';
+        }
 
         if (pathname === '/api/risk/overview') {
-          const [config, cases, hazards, controls, assessments] = await Promise.all([
+          const [config, cases, allHazards, allControls, allAssessments] = await Promise.all([
             riskRepo.getDefaultMatrixConfig(),
-            riskRepo.listCases(),
+            riskRepo.listCases({ regionId: scopedRegionId, contractorId: scopedContractorId }),
             riskRepo.listHazards(),
             riskRepo.listControls(),
             riskRepo.listAssessments(),
           ]);
+          const caseIdSet = new Set(cases.map((c) => c.id));
+          const hazards = allHazards.filter((h) => caseIdSet.has(h.case_id));
+          const controls = allControls.filter((ctl) => caseIdSet.has(ctl.case_id));
+          const assessments = allAssessments.filter((a) => caseIdSet.has(a.case_id));
 
           return jsonResponse(
             {
               isDemoData: true,
               readOnlyD1: true,
+              regionId: scopedRegionId,
               disclaimer:
                 '本風險評估模組採用可調整之 5×5 示範評估方法（RM-DEMO-v1.0），非國家法規強制標準；目前預載資料皆為虛構 Demo／模擬資料，公開網站對 D1 僅供唯讀查閱。',
               matrixConfig: config
@@ -802,11 +1054,20 @@ export default {
 
         if (pathname === '/api/risk/cases') {
           const zoneId = (url.searchParams.get('zoneId') || '').trim() || undefined;
-          const contractorId = (url.searchParams.get('contractorId') || '').trim() || undefined;
           const status = (url.searchParams.get('status') || '').trim() || undefined;
           const q = (url.searchParams.get('q') || '').trim() || undefined;
-          const cases = await riskRepo.listCases({ zoneId, contractorId, status, q });
-          return jsonResponse({ isDemoData: true, total: cases.length, cases }, 200, corsHeaders);
+          const cases = await riskRepo.listCases({
+            regionId: scopedRegionId,
+            zoneId,
+            contractorId: scopedContractorId,
+            status,
+            q,
+          });
+          return jsonResponse(
+            { isDemoData: true, regionId: scopedRegionId, total: cases.length, cases },
+            200,
+            corsHeaders
+          );
         }
 
         const caseMatch = pathname.match(/^\/api\/risk\/cases\/([A-Za-z0-9-]+)$/);
@@ -814,6 +1075,12 @@ export default {
           const c = await riskRepo.getCaseById(caseMatch[1]);
           if (!c) {
             return jsonResponse({ error: '查無此風險評估案件' }, 404, corsHeaders);
+          }
+          if (scopedRegionId && (c.region_id || 'NORTH') !== scopedRegionId) {
+            return jsonResponse({ ok: false, error: '存取遭拒：您無權檢視跨區域之風險案件。' }, 403, corsHeaders);
+          }
+          if (scopedContractorId && c.contractor_id !== scopedContractorId) {
+            return jsonResponse({ ok: false, error: '存取遭拒：承攬商僅可檢視所屬公司風險案件。' }, 403, corsHeaders);
           }
           const [hazards, controls, assessments] = await Promise.all([
             riskRepo.listHazards(c.id),
@@ -829,9 +1096,14 @@ export default {
 
         if (pathname === '/api/risk/assessments') {
           const caseId = (url.searchParams.get('caseId') || '').trim() || undefined;
-          const assessments = await riskRepo.listAssessments(caseId);
+          const [cases, allAssessments] = await Promise.all([
+            riskRepo.listCases({ regionId: scopedRegionId, contractorId: scopedContractorId }),
+            riskRepo.listAssessments(caseId),
+          ]);
+          const caseIdSet = new Set(cases.map((c) => c.id));
+          const assessments = allAssessments.filter((a) => caseIdSet.has(a.case_id));
           return jsonResponse(
-            { isDemoData: true, total: assessments.length, assessments },
+            { isDemoData: true, regionId: scopedRegionId, total: assessments.length, assessments },
             200,
             corsHeaders
           );

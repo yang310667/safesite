@@ -1,11 +1,19 @@
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router';
 import MainLayout from '@/layouts/MainLayout.vue';
+import { useAuthStore } from '@/stores/authStore';
 
 const routes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('@/pages/auth/LoginPage.vue'),
+    meta: { title: '登入', public: true },
+  },
   {
     path: '/',
     component: MainLayout,
     redirect: '/dashboard',
+    meta: { requiresAuth: true },
     children: [
       {
         path: 'dashboard',
@@ -122,6 +130,29 @@ const routes: RouteRecordRaw[] = [
 export const router = createRouter({
   history: createWebHashHistory(),
   routes,
+});
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore();
+
+  // First-load session verification against backend /api/auth/me
+  if (!auth.sessionChecked) {
+    await auth.restoreAndVerifySession();
+  }
+
+  const isPublic = Boolean(to.meta?.public);
+  if (!isPublic && !auth.isAuthenticated) {
+    return {
+      path: '/login',
+      query: to.fullPath && to.fullPath !== '/dashboard' ? { redirect: to.fullPath } : undefined,
+    };
+  }
+
+  if (isPublic && auth.isAuthenticated) {
+    return { path: '/dashboard' };
+  }
+
+  return true;
 });
 
 router.afterEach((to) => {

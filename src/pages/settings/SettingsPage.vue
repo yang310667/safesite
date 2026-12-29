@@ -1,8 +1,8 @@
 <template>
   <div class="ss-page">
     <PageHeader
-      title="系統設定與規則管理 (System Settings)"
-      subtitle="管理可設定之證照／教育訓練有效期規則、作業許可檢查表範本、系統稽核日誌與 Demo 資料重置"
+      title="系統設定與帳號管理 (System Settings)"
+      subtitle="管理帳號權限、個人資料、密碼變更、證照效期規則、PTW 檢查表範本與操作稽核紀錄"
     >
       <template #actions>
         <q-btn
@@ -10,22 +10,171 @@
           unelevated
           color="negative"
           icon="restart_alt"
-          label="重置 Demo 資料"
+          label="重置本區 Demo 資料"
           @click="confirmResetDemo"
         />
       </template>
     </PageHeader>
 
     <div class="ss-card q-mb-md">
-      <q-tabs v-model="tab" dense align="left" active-color="primary" indicator-color="primary" class="q-px-md">
-        <q-tab name="rules" label="證照與訓練效期規則" icon="rule" />
-        <q-tab name="checklists" label="PTW 檢查表範本" icon="checklist" />
-        <q-tab name="audit" :label="`系統操作稽核紀錄 (${store.auditLogs.length})`" icon="history" />
+      <q-tabs
+        v-model="tab"
+        dense
+        align="left"
+        active-color="primary"
+        indicator-color="primary"
+        class="q-px-md"
+      >
+        <q-tab
+          v-if="auth.canManageAccounts"
+          name="accounts"
+          label="帳號管理"
+          icon="manage_accounts"
+        />
+        <q-tab name="profile" label="個人資料" icon="badge" />
+        <q-tab name="password" label="修改密碼" icon="password" />
+        <q-tab
+          v-if="auth.canManageSettings"
+          name="rules"
+          label="證照與訓練效期規則"
+          icon="rule"
+        />
+        <q-tab
+          v-if="auth.canManageSettings"
+          name="checklists"
+          label="PTW 檢查表範本"
+          icon="checklist"
+        />
+        <q-tab
+          v-if="auth.canManageSettings"
+          name="audit"
+          :label="`系統操作稽核紀錄 (${store.auditLogs.length})`"
+          icon="history"
+        />
       </q-tabs>
     </div>
 
+    <!-- Account Management (Admin Only, Verified on Backend) -->
+    <AccountManagementTab v-if="tab === 'accounts' && auth.canManageAccounts" />
+
+    <!-- Personal Profile -->
+    <div v-else-if="tab === 'profile'" class="ss-card q-pa-md">
+      <div class="row items-center justify-between q-mb-md">
+        <div class="ss-section-title">個人帳號與授權區域資料</div>
+        <q-badge
+          v-if="auth.isDemoSession"
+          color="amber-9"
+          label="公開示範帳號（沙盒模式）"
+        />
+      </div>
+      <div class="row q-col-gutter-md">
+        <div class="col-12 col-sm-6 col-md-4">
+          <div class="text-caption text-grey-6">登入帳號</div>
+          <div class="text-body1 text-weight-bold ss-mono text-grey-9">
+            {{ auth.authUser?.username ?? auth.currentUser.username }}
+          </div>
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+          <div class="text-caption text-grey-6">使用者姓名</div>
+          <div class="text-body1 text-weight-bold text-grey-9">
+            {{ auth.currentUser.displayName }}
+          </div>
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+          <div class="text-caption text-grey-6">系統角色</div>
+          <div class="text-body1 text-weight-bold text-primary">
+            {{ auth.authUser?.roleName ?? '工安管理人員' }}
+            <span v-if="auth.systemRole" class="text-caption ss-mono text-grey-6">({{ auth.systemRole }})</span>
+          </div>
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+          <div class="text-caption text-grey-6">所屬公司</div>
+          <div class="text-body2 text-grey-9">
+            {{ auth.authUser?.companyName || auth.currentUser.department || '—' }}
+          </div>
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+          <div class="text-caption text-grey-6">授權區域</div>
+          <div class="q-mt-xs">
+            <q-badge
+              v-for="r in auth.authorizedRegions"
+              :key="r.id"
+              outline
+              color="primary"
+              class="q-mr-xs"
+              :label="`${r.name} (${r.id})`"
+            />
+          </div>
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+          <div class="text-caption text-grey-6">目前工地</div>
+          <div class="text-body2 text-grey-9">{{ auth.activeRegion.siteName }}</div>
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+          <div class="text-caption text-grey-6">最後登入時間</div>
+          <div class="text-body2 ss-mono text-grey-8">
+            {{ auth.authUser?.lastLoginAt ? formatDateTime(auth.authUser.lastLoginAt) : '—' }}
+          </div>
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+          <div class="text-caption text-grey-6">工作階段有效期限</div>
+          <div class="text-body2 ss-mono text-grey-8">
+            {{ auth.authSession?.expiresAt ? formatDateTime(auth.authSession.expiresAt) : '—' }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Change Password -->
+    <div v-else-if="tab === 'password'" class="ss-card q-pa-md" style="max-width: 560px">
+      <div class="ss-section-title q-mb-xs">修改個人密碼</div>
+      <div class="text-caption text-grey-6 q-mb-md">
+        修改密碼須驗證原密碼；完成後系統將自動撤銷其他裝置之舊工作階段。
+      </div>
+
+      <q-banner v-if="auth.isDemoSession" dense rounded class="bg-amber-1 text-amber-10 q-mb-md">
+        公開示範帳號（<code>{{ auth.authUser?.username }}</code>）為多位訪客共用，為維持一鍵示範登入體驗，示範帳號禁止變更密碼。
+      </q-banner>
+
+      <q-form @submit.prevent="submitChangePassword" class="q-gutter-sm">
+        <q-input
+          v-model="pwdForm.currentPassword"
+          type="password"
+          outlined
+          dense
+          label="原密碼 *"
+          :disable="auth.isDemoSession"
+        />
+        <q-input
+          v-model="pwdForm.newPassword"
+          type="password"
+          outlined
+          dense
+          label="新密碼（至少 8 碼）*"
+          :disable="auth.isDemoSession"
+        />
+        <q-input
+          v-model="pwdForm.confirmPassword"
+          type="password"
+          outlined
+          dense
+          label="確認新密碼 *"
+          :disable="auth.isDemoSession"
+        />
+        <q-btn
+          type="submit"
+          unelevated
+          color="primary"
+          icon="save"
+          label="更新密碼"
+          :loading="pwdSaving"
+          :disable="auth.isDemoSession"
+        />
+      </q-form>
+    </div>
+
     <!-- Configurable Qualification Rules -->
-    <div v-if="tab === 'rules'" class="ss-card q-pa-md">
+    <div v-else-if="tab === 'rules'" class="ss-card q-pa-md">
       <div class="row items-center justify-between q-mb-sm">
         <div class="ss-section-title">可設定證照與教育訓練有效期限規則</div>
         <span class="ss-demo-badge">不硬編法定效期，可依專案規範調整</span>
@@ -115,23 +264,34 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { useQuasar, type QTableColumn } from 'quasar';
 import type { AuditLog, PermitWorkType } from '@/types';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
+import { authApiService } from '@/services/authApiService';
 import { PERMIT_WORK_TYPE_META, ROLE_LABELS } from '@/constants/safety';
 import { formatDateTime } from '@/utils/date';
 import PageHeader from '@/components/common/PageHeader.vue';
+import AccountManagementTab from '@/components/settings/AccountManagementTab.vue';
 
 const $q = useQuasar();
 const auth = useAuthStore();
 const store = usePlatformStore();
 
-const tab = ref<'rules' | 'checklists' | 'audit'>('rules');
+const tab = ref<'accounts' | 'profile' | 'password' | 'rules' | 'checklists' | 'audit'>(
+  auth.canManageAccounts ? 'accounts' : 'profile'
+);
 const selectedWorkType = ref<PermitWorkType>('HOT_WORK');
 const newTplCode = ref('');
 const newTplLabel = ref('');
+
+const pwdSaving = ref(false);
+const pwdForm = reactive({
+  currentPassword: '',
+  newPassword: '',
+  confirmPassword: '',
+});
 
 const workTypeOptions = (Object.keys(PERMIT_WORK_TYPE_META) as PermitWorkType[]).map((k) => ({
   label: PERMIT_WORK_TYPE_META[k].label,
@@ -149,6 +309,37 @@ const auditColumns: QTableColumn[] = [
   { name: 'action', label: '動作', field: 'action', align: 'left' },
   { name: 'summary', label: '稽核摘要', field: 'summary', align: 'left' },
 ];
+
+async function submitChangePassword() {
+  if (auth.isDemoSession || !auth.authToken) return;
+  if (!pwdForm.currentPassword || !pwdForm.newPassword) {
+    $q.notify({ type: 'warning', message: '請填寫原密碼與新密碼' });
+    return;
+  }
+  if (pwdForm.newPassword.length < 8) {
+    $q.notify({ type: 'warning', message: '新密碼長度至少須為 8 個字元' });
+    return;
+  }
+  if (pwdForm.newPassword !== pwdForm.confirmPassword) {
+    $q.notify({ type: 'warning', message: '兩次輸入的新密碼不一致' });
+    return;
+  }
+  pwdSaving.value = true;
+  try {
+    await authApiService.changePassword(auth.authToken, {
+      currentPassword: pwdForm.currentPassword,
+      newPassword: pwdForm.newPassword,
+    });
+    pwdForm.currentPassword = '';
+    pwdForm.newPassword = '';
+    pwdForm.confirmPassword = '';
+    $q.notify({ type: 'positive', message: '密碼已更新，其餘裝置工作階段已自動撤銷' });
+  } catch (err) {
+    $q.notify({ type: 'negative', message: err instanceof Error ? err.message : '修改密碼失敗' });
+  } finally {
+    pwdSaving.value = false;
+  }
+}
 
 async function toggleRuleExpiry(id: string, requiresExpiry: boolean) {
   try {
@@ -190,15 +381,15 @@ async function deleteTemplateItem(id: string) {
 
 function confirmResetDemo() {
   $q.dialog({
-    title: '確認重置所有 Demo 資料？',
-    message: '此操作將清除 LocalStorage 中的所有修改紀錄與 IndexedDB 上傳照片，並還原為初始高科技廠房示範資料。確定要繼續嗎？',
+    title: `確認重置「${auth.activeRegion.name}」示範資料？`,
+    message: '此操作將清除目前區域於 LocalStorage 的本機修改紀錄與上傳照片，並還原為該區域初始示範資料。',
     cancel: { flat: true, label: '取消' },
     ok: { unelevated: true, color: 'negative', label: '確認重置資料' },
     persistent: true,
   }).onOk(async () => {
     try {
       await store.resetDemoData();
-      $q.notify({ type: 'positive', message: '已成功重置所有 Demo 資料並還原初始狀態' });
+      $q.notify({ type: 'positive', message: `已重置「${auth.activeRegion.name}」示範資料` });
     } catch (err) {
       $q.notify({ type: 'negative', message: err instanceof Error ? err.message : '重置失敗' });
     }

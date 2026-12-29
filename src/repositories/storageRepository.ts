@@ -1,17 +1,27 @@
 import type { Role, SafeSiteDatabase } from '@/types';
+import type { PersistedAuthSession, RegionCode } from '@/types/auth';
 import { createSeedDatabase, SEED_SCHEMA_VERSION } from '@/mock/seedData';
+import { createSeedDatabaseForRegion } from '@/mock/regionalSeedFactory';
 import { buildDay2SeedCollections } from '@/mock/day2SeedFactory';
 import { DEFAULT_CHECKLIST_TEMPLATES, DEFAULT_QUALIFICATION_RULES } from '@/constants/safety';
 import { mediaRepository } from './mediaRepository';
 
 const STORAGE_KEY = 'safesite_db_v1';
 const SESSION_KEY = 'safesite_session_v1';
+const AUTH_SESSION_KEY = 'safesite_auth_session_v1';
+
+let activeRegionCode: RegionCode = 'NORTH';
+
+function getDatabaseKey(regionId: RegionCode): string {
+  return regionId === 'NORTH' ? STORAGE_KEY : `safesite_db_v2_${regionId}`;
+}
 
 export interface SessionState {
   activeRole: Role;
   activeSiteId: string;
   activeZoneId: string; // 'ALL' or specific zone id
   activeContractorId: string;
+  activeRegionId?: RegionCode;
 }
 
 function deepClone<T>(value: T): T {
@@ -75,45 +85,54 @@ function migrateV1ToV2(v1: Partial<SafeSiteDatabase>): SafeSiteDatabase {
 }
 
 export const storageRepository = {
+  setActiveRegionContext(regionId: RegionCode): void {
+    activeRegionCode = regionId;
+  },
+
+  getActiveRegionContext(): RegionCode {
+    return activeRegionCode;
+  },
+
   readDatabase(): SafeSiteDatabase {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const key = getDatabaseKey(activeRegionCode);
+    const raw = localStorage.getItem(key);
     if (!raw) {
-      const seed = createSeedDatabase();
+      const seed = createSeedDatabaseForRegion(activeRegionCode);
       this.writeDatabase(seed);
       return deepClone(seed);
     }
     try {
       const parsed = JSON.parse(raw) as Partial<SafeSiteDatabase>;
       if (!parsed || typeof parsed.schemaVersion !== 'number') {
-        const seed = createSeedDatabase();
+        const seed = createSeedDatabaseForRegion(activeRegionCode);
         this.writeDatabase(seed);
         return deepClone(seed);
       }
-      if (parsed.schemaVersion === 1) {
+      if (parsed.schemaVersion === 1 && activeRegionCode === 'NORTH') {
         const migrated = migrateV1ToV2(parsed);
         this.writeDatabase(migrated);
         return deepClone(migrated);
       }
       if (parsed.schemaVersion !== SEED_SCHEMA_VERSION) {
-        const seed = createSeedDatabase();
+        const seed = createSeedDatabaseForRegion(activeRegionCode);
         this.writeDatabase(seed);
         return deepClone(seed);
       }
       return deepClone(parsed as SafeSiteDatabase);
     } catch {
-      const seed = createSeedDatabase();
+      const seed = createSeedDatabaseForRegion(activeRegionCode);
       this.writeDatabase(seed);
       return deepClone(seed);
     }
   },
 
   writeDatabase(db: SafeSiteDatabase): void {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    localStorage.setItem(getDatabaseKey(activeRegionCode), JSON.stringify(db));
   },
 
   async resetDatabase(): Promise<SafeSiteDatabase> {
     await mediaRepository.clearAll();
-    const seed = createSeedDatabase();
+    const seed = createSeedDatabaseForRegion(activeRegionCode);
     this.writeDatabase(seed);
     return deepClone(seed);
   },
@@ -130,5 +149,27 @@ export const storageRepository = {
 
   writeSession(session: SessionState): void {
     localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  },
+
+  readAuthSession(): PersistedAuthSession | null {
+    const raw = localStorage.getItem(AUTH_SESSION_KEY);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as PersistedAuthSession;
+      if (parsed?.token && parsed?.user?.id && parsed?.activeRegion?.id) {
+        return parsed;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
+  writeAuthSession(session: PersistedAuthSession): void {
+    localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+  },
+
+  clearAuthSession(): void {
+    localStorage.removeItem(AUTH_SESSION_KEY);
   },
 };

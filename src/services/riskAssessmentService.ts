@@ -12,6 +12,8 @@ import {
   type RiskMatrixConfig,
 } from '@/types/riskAssessment';
 import { riskAssessmentRepository } from '@/repositories/riskAssessmentRepository';
+import { storageRepository } from '@/repositories/storageRepository';
+import type { RegionCode } from '@/types/auth';
 
 export type RiskDataSourceType =
   | 'D1_READ_ONLY'
@@ -158,12 +160,20 @@ function mapWorkerOverviewToDataset(raw: WorkerOverviewPayload): RiskAssessmentD
   };
 }
 
-async function fetchD1Baseline(): Promise<RiskAssessmentDataset | null> {
+async function fetchD1Baseline(regionId?: RegionCode): Promise<RiskAssessmentDataset | null> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(`${getWorkerBaseUrl()}/api/risk/overview`, {
+    const authSession = storageRepository.readAuthSession();
+    const targetRegion = regionId || authSession?.activeRegion?.id || storageRepository.getActiveRegionContext();
+    const headers: Record<string, string> = {};
+    if (authSession?.token) {
+      headers.Authorization = `Bearer ${authSession.token}`;
+    }
+    const qs = targetRegion ? `?regionId=${encodeURIComponent(targetRegion)}` : '';
+    const res = await fetch(`${getWorkerBaseUrl()}/api/risk/overview${qs}`, {
       signal: controller.signal,
+      headers,
     });
     clearTimeout(timer);
     if (!res.ok) return null;
@@ -175,9 +185,13 @@ async function fetchD1Baseline(): Promise<RiskAssessmentDataset | null> {
 }
 
 export const riskAssessmentService = {
-  async loadOverview(): Promise<LoadRiskOverviewResult> {
-    const sandbox = riskAssessmentRepository.loadSandbox();
-    const d1Baseline = await fetchD1Baseline();
+  async loadOverview(regionId?: RegionCode): Promise<LoadRiskOverviewResult> {
+    const activeRegion =
+      regionId ||
+      storageRepository.readAuthSession()?.activeRegion?.id ||
+      storageRepository.getActiveRegionContext();
+    const sandbox = riskAssessmentRepository.loadSandbox(activeRegion);
+    const d1Baseline = await fetchD1Baseline(activeRegion);
 
     if (sandbox) {
       return {
@@ -186,7 +200,7 @@ export const riskAssessmentService = {
         hasLocalSandboxEdits: true,
         sandboxUpdatedAt: sandbox.updatedAt,
         readOnlyD1Notice:
-          '您目前在瀏覽器獨立 Demo 沙盒中操作（新增／編輯／複評已保存於本機，不會修改公開 D1 正式資料庫）。',
+          `您目前在「${activeRegion}」區域之瀏覽器獨立 Demo 沙盒中操作（新增／編輯／複評已保存於本機，不會修改公開 D1 正式資料庫）。`,
       };
     }
 
@@ -197,7 +211,7 @@ export const riskAssessmentService = {
         hasLocalSandboxEdits: false,
         sandboxUpdatedAt: null,
         readOnlyD1Notice:
-          '已從 Cloudflare D1 載入唯讀示範資料（12 筆工地情境、25 筆歷史評估版本）；任何新增或複評操作將安全隔離於瀏覽器本機 Demo 沙盒。',
+          `已從 Cloudflare D1 載入「${activeRegion}」授權區域風險示範資料（${d1Baseline.cases.length} 筆案件、${d1Baseline.assessments.length} 筆評估版本）；任何異動將安全隔離於瀏覽器本機 Demo 沙盒。`,
       };
     }
 
@@ -360,7 +374,10 @@ export const riskAssessmentService = {
       });
     }
 
-    riskAssessmentRepository.saveSandbox(next);
+    const activeRegion =
+      storageRepository.readAuthSession()?.activeRegion?.id ||
+      storageRepository.getActiveRegionContext();
+    riskAssessmentRepository.saveSandbox(next, activeRegion);
     const savedCase = next.cases.find((c) => c.id === caseId)!;
     return { dataset: next, savedCase };
   },
@@ -419,12 +436,18 @@ export const riskAssessmentService = {
     targetCase.updatedAt = new Date().toISOString();
     targetCase.updatedBy = actorName;
 
-    riskAssessmentRepository.saveSandbox(next);
+    const activeRegion =
+      storageRepository.readAuthSession()?.activeRegion?.id ||
+      storageRepository.getActiveRegionContext();
+    riskAssessmentRepository.saveSandbox(next, activeRegion);
     return { dataset: next, createdVersion };
   },
 
   async resetDemoSandbox(): Promise<LoadRiskOverviewResult> {
-    riskAssessmentRepository.clearSandbox();
-    return this.loadOverview();
+    const activeRegion =
+      storageRepository.readAuthSession()?.activeRegion?.id ||
+      storageRepository.getActiveRegionContext();
+    riskAssessmentRepository.clearSandbox(activeRegion);
+    return this.loadOverview(activeRegion);
   },
 };

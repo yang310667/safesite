@@ -1,6 +1,6 @@
 # SafeSite 開發進度追蹤 (PROGRESS)
 
-最後更新：2026-12-26
+最後更新：2026-12-29
 
 ## 整體階段進度
 - [x] **Day 1 / Phase 1A**：核心安全管理平台（Dashboard、承攬商、人員與證照、PTW、巡檢與缺失閉環、設定、GitHub Pages 部署）
@@ -56,6 +56,31 @@
 
 ---
 
+## Day 10：帳號管理、系統 RBAC 與北／中／南區域登入隔離
+- [x] **非破壞性 D1 Migration `0015_auth_rbac_regions.sql`（保留所有既有法規、評測與北區資料）**：
+  - 新增 6 張資料表：`regions`（`NORTH` 北區／`CENTRAL` 中區／`SOUTH` 南區）、`roles`（5 級系統角色）、`users`（PBKDF2-HMAC-SHA256 100,000 次迭代加鹽雜湊密碼，禁止明文）、`user_region_assignments`、`sessions`（SHA-256 Token 雜湊、12 小時效期、可即時撤銷）、`auth_audit_logs`。
+  - 非破壞性為 `risk_cases` 新增 `region_id`（既有 12 筆歸屬 `NORTH`）並補充中區（`RA-C01`～`RA-C04`）與南區（`RA-S01`～`RA-S04`）示範風險案件與評估版本。
+  - 建立獨立安全初始化腳本 `worker/scripts/bootstrap-super-admin.mjs`（正式 `SUPER_ADMIN` 密碼僅由環境變數傳入，絕不寫入前端或 Git）。
+- [x] **Cloudflare Worker 認證、帳號管理與後端資料隔離 API**：
+  - `GET /api/regions`、`POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`、`POST /api/auth/change-password`
+  - `GET /api/users`、`POST /api/users`、`PATCH /api/users/:id`、`POST /api/users/:id/reset-password`（管理員不可檢視原密碼；停用或重設密碼立即撤銷所有舊 Session）。
+  - `/api/risk/*` 加入後端身分與區域／承攬商強制隔離（`enforceBusinessDataScope`）：區域帳號跨區查詢回傳 `403`、承攬商查他商回傳 `403`、示範帳號存取 `/api/users` 或修改共用密碼回傳 `403`；未帶 Token 之法規問答與既有機制維持與 Flutter APP 100% 相容。
+- [x] **全新登入頁面、路由守衛與三區差異化資料**：
+  - `src/pages/auth/LoginPage.vue`：一屏完成 RWD 設計，預設「示範登入＋北區」，點擊北／中／南三張區域卡片自動帶入 `demo_north` / `demo_central` / `demo_south`（`SafeSiteDemo123!`）一鍵「進入示範平台」；切換「正式登入」時清空帳密不自動帶入任何正式憑證。
+  - `src/router/index.ts`：未登入強制導回 `/login?redirect=...`，重新整理自動呼叫 `/api/auth/me` 驗證有效 Session。
+  - `src/mock/regionalSeedFactory.ts`＋`storageRepository.ts`：北區（新竹 Fab-X1）、中區（台中 Fab-C2）、南區（台南 Fab-S3）具備獨立工地、工區、承攬商、人員、PTW、缺失與風險矩陣沙盒隔離。
+- [x] **頂部導覽列與「系統設定」帳號管理介面**：
+  - `MainLayout.vue` 頂部顯示目前區域、目前工地、示範環境標籤、使用者姓名、系統角色與登出按鈕；Demo 角色視角切換僅於示範環境顯示，不影響正式系統權限。
+  - `SettingsPage.vue`＋`AccountManagementTab.vue`：新增帳號管理（僅正式 `SUPER_ADMIN` / `REGION_ADMIN` 可見，含 9 欄位、搜尋、區域／角色篩選、新增／編輯／啟停／重設密碼）、個人資料與修改密碼（驗證原密碼）。
+
+## Day 10 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **14 份測試檔、146 / 146 項全數通過**（含 `tests/day10-auth-rbac-regions.spec.ts` 7 組涵蓋 12 項驗收場景，Day 1～9 全數零回歸）
+- [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0015`（24 queries, 296 rows written, 2.35 MB）並部署 Cloudflare Worker
+- [x] 正式環境 9 項端到端 API 實測全數通過（三區 Demo 一鍵登入、三區風險資料隔離 NORTH=12/CENTRAL=4/SOUTH=4、錯誤密碼 401、停用帳號 403、未登入 401、Demo 帳號拒絕 `/api/users` 403、區域管理員跨區拒絕 403 與本區正常查詢 200、承攬商跨公司拒絕 403、登出後撤銷 401、AI 法規問答與既有 API 相容 200）
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
 ## Day 6：法規知識庫擴充補強與「2027 職安新制」專區
 - [x] **官方附表抽取與《勞工作業環境監測實施辦法》專區補充**（`worker/scripts/extract-day6-attachments-and-reforms.mjs` + Migration `0010`）：
   - 由 MOJ 官方 XML 解析出 **51 件官方 PDF 附表連結**（`N0060009` 4 件、`N0060010` 33 件含附表一～十五、`N0060027` 4 件含附表一～三、`N0060033` 10 件含附表一～七），全部誠實標註 `OFFICIAL_PDF_LINK_ONLY` 並關聯對應條文與個別施行日期。
@@ -101,6 +126,31 @@
 - [x] 自動化測試：`npm run test` 共 **13 份測試檔、139 / 139 項全數通過**（含 Day 9 5 項核心評測引擎與 60 題庫驗證 `tests/day9-ai-evaluation.spec.ts`、Day 7.5 7 項、Day 7 15 項、Day 4 54 題基準集 100%、Day 1~7.5 零回歸）
 - [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0013`（68 queries, 198 rows）與 `0014`（16 queries, 48 rows），並部署 Cloudflare Worker（Version `3126b6b6-0b68-46bb-afb8-d3c71ed1fc19`）
 - [x] 正式環境 API 驗證：`GET /api/eval/overview` 回傳 60 題庫＋1 筆真實實測（`100%`）＋2 筆隔離模擬基線；`POST /api/eval/runs/execute` 匿名呼叫正確回傳 `503`
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
+## Day 10：帳號管理、系統 RBAC 與北／中／南區域登入隔離
+- [x] **非破壞性 D1 Migration `0015_auth_rbac_regions.sql`（保留所有既有法規、評測與北區資料）**：
+  - 新增 6 張資料表：`regions`（`NORTH` 北區／`CENTRAL` 中區／`SOUTH` 南區）、`roles`（5 級系統角色）、`users`（PBKDF2-HMAC-SHA256 100,000 次迭代加鹽雜湊密碼，禁止明文）、`user_region_assignments`、`sessions`（SHA-256 Token 雜湊、12 小時效期、可即時撤銷）、`auth_audit_logs`。
+  - 非破壞性為 `risk_cases` 新增 `region_id`（既有 12 筆歸屬 `NORTH`）並補充中區（`RA-C01`～`RA-C04`）與南區（`RA-S01`～`RA-S04`）示範風險案件與評估版本。
+  - 建立獨立安全初始化腳本 `worker/scripts/bootstrap-super-admin.mjs`（正式 `SUPER_ADMIN` 密碼僅由環境變數傳入，絕不寫入前端或 Git）。
+- [x] **Cloudflare Worker 認證、帳號管理與後端資料隔離 API**：
+  - `GET /api/regions`、`POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`、`POST /api/auth/change-password`
+  - `GET /api/users`、`POST /api/users`、`PATCH /api/users/:id`、`POST /api/users/:id/reset-password`（管理員不可檢視原密碼；停用或重設密碼立即撤銷所有舊 Session）。
+  - `/api/risk/*` 加入後端身分與區域／承攬商強制隔離（`enforceBusinessDataScope`）：區域帳號跨區查詢回傳 `403`、承攬商查他商回傳 `403`、示範帳號存取 `/api/users` 或修改共用密碼回傳 `403`；未帶 Token 之法規問答與既有機制維持與 Flutter APP 100% 相容。
+- [x] **全新登入頁面、路由守衛與三區差異化資料**：
+  - `src/pages/auth/LoginPage.vue`：一屏完成 RWD 設計，預設「示範登入＋北區」，點擊北／中／南三張區域卡片自動帶入 `demo_north` / `demo_central` / `demo_south`（`SafeSiteDemo123!`）一鍵「進入示範平台」；切換「正式登入」時清空帳密不自動帶入任何正式憑證。
+  - `src/router/index.ts`：未登入強制導回 `/login?redirect=...`，重新整理自動呼叫 `/api/auth/me` 驗證有效 Session。
+  - `src/mock/regionalSeedFactory.ts`＋`storageRepository.ts`：北區（新竹 Fab-X1）、中區（台中 Fab-C2）、南區（台南 Fab-S3）具備獨立工地、工區、承攬商、人員、PTW、缺失與風險矩陣沙盒隔離。
+- [x] **頂部導覽列與「系統設定」帳號管理介面**：
+  - `MainLayout.vue` 頂部顯示目前區域、目前工地、示範環境標籤、使用者姓名、系統角色與登出按鈕；Demo 角色視角切換僅於示範環境顯示，不影響正式系統權限。
+  - `SettingsPage.vue`＋`AccountManagementTab.vue`：新增帳號管理（僅正式 `SUPER_ADMIN` / `REGION_ADMIN` 可見，含 9 欄位、搜尋、區域／角色篩選、新增／編輯／啟停／重設密碼）、個人資料與修改密碼（驗證原密碼）。
+
+## Day 10 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **14 份測試檔、146 / 146 項全數通過**（含 `tests/day10-auth-rbac-regions.spec.ts` 7 組涵蓋 12 項驗收場景，Day 1～9 全數零回歸）
+- [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0015`（24 queries, 296 rows written, 2.35 MB）並部署 Cloudflare Worker
+- [x] 正式環境 9 項端到端 API 實測全數通過（三區 Demo 一鍵登入、三區風險資料隔離 NORTH=12/CENTRAL=4/SOUTH=4、錯誤密碼 401、停用帳號 403、未登入 401、Demo 帳號拒絕 `/api/users` 403、區域管理員跨區拒絕 403 與本區正常查詢 200、承攬商跨公司拒絕 403、登出後撤銷 401、AI 法規問答與既有 API 相容 200）
 - [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
 
 ---
@@ -154,6 +204,31 @@
 
 ---
 
+## Day 10：帳號管理、系統 RBAC 與北／中／南區域登入隔離
+- [x] **非破壞性 D1 Migration `0015_auth_rbac_regions.sql`（保留所有既有法規、評測與北區資料）**：
+  - 新增 6 張資料表：`regions`（`NORTH` 北區／`CENTRAL` 中區／`SOUTH` 南區）、`roles`（5 級系統角色）、`users`（PBKDF2-HMAC-SHA256 100,000 次迭代加鹽雜湊密碼，禁止明文）、`user_region_assignments`、`sessions`（SHA-256 Token 雜湊、12 小時效期、可即時撤銷）、`auth_audit_logs`。
+  - 非破壞性為 `risk_cases` 新增 `region_id`（既有 12 筆歸屬 `NORTH`）並補充中區（`RA-C01`～`RA-C04`）與南區（`RA-S01`～`RA-S04`）示範風險案件與評估版本。
+  - 建立獨立安全初始化腳本 `worker/scripts/bootstrap-super-admin.mjs`（正式 `SUPER_ADMIN` 密碼僅由環境變數傳入，絕不寫入前端或 Git）。
+- [x] **Cloudflare Worker 認證、帳號管理與後端資料隔離 API**：
+  - `GET /api/regions`、`POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`、`POST /api/auth/change-password`
+  - `GET /api/users`、`POST /api/users`、`PATCH /api/users/:id`、`POST /api/users/:id/reset-password`（管理員不可檢視原密碼；停用或重設密碼立即撤銷所有舊 Session）。
+  - `/api/risk/*` 加入後端身分與區域／承攬商強制隔離（`enforceBusinessDataScope`）：區域帳號跨區查詢回傳 `403`、承攬商查他商回傳 `403`、示範帳號存取 `/api/users` 或修改共用密碼回傳 `403`；未帶 Token 之法規問答與既有機制維持與 Flutter APP 100% 相容。
+- [x] **全新登入頁面、路由守衛與三區差異化資料**：
+  - `src/pages/auth/LoginPage.vue`：一屏完成 RWD 設計，預設「示範登入＋北區」，點擊北／中／南三張區域卡片自動帶入 `demo_north` / `demo_central` / `demo_south`（`SafeSiteDemo123!`）一鍵「進入示範平台」；切換「正式登入」時清空帳密不自動帶入任何正式憑證。
+  - `src/router/index.ts`：未登入強制導回 `/login?redirect=...`，重新整理自動呼叫 `/api/auth/me` 驗證有效 Session。
+  - `src/mock/regionalSeedFactory.ts`＋`storageRepository.ts`：北區（新竹 Fab-X1）、中區（台中 Fab-C2）、南區（台南 Fab-S3）具備獨立工地、工區、承攬商、人員、PTW、缺失與風險矩陣沙盒隔離。
+- [x] **頂部導覽列與「系統設定」帳號管理介面**：
+  - `MainLayout.vue` 頂部顯示目前區域、目前工地、示範環境標籤、使用者姓名、系統角色與登出按鈕；Demo 角色視角切換僅於示範環境顯示，不影響正式系統權限。
+  - `SettingsPage.vue`＋`AccountManagementTab.vue`：新增帳號管理（僅正式 `SUPER_ADMIN` / `REGION_ADMIN` 可見，含 9 欄位、搜尋、區域／角色篩選、新增／編輯／啟停／重設密碼）、個人資料與修改密碼（驗證原密碼）。
+
+## Day 10 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **14 份測試檔、146 / 146 項全數通過**（含 `tests/day10-auth-rbac-regions.spec.ts` 7 組涵蓋 12 項驗收場景，Day 1～9 全數零回歸）
+- [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0015`（24 queries, 296 rows written, 2.35 MB）並部署 Cloudflare Worker
+- [x] 正式環境 9 項端到端 API 實測全數通過（三區 Demo 一鍵登入、三區風險資料隔離 NORTH=12/CENTRAL=4/SOUTH=4、錯誤密碼 401、停用帳號 403、未登入 401、Demo 帳號拒絕 `/api/users` 403、區域管理員跨區拒絕 403 與本區正常查詢 200、承攬商跨公司拒絕 403、登出後撤銷 401、AI 法規問答與既有 API 相容 200）
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
 ## Day 7.5：風險矩陣評估與案件紀錄（Risk Assessment Management）
 - [x] **D1 結構與可重複 Demo Seed（Migration `0012_day75_risk_assessment.sql`）**：
   - 非破壞性新增 5 張資料表：`risk_matrix_configs`、`risk_cases`、`risk_hazards`、`risk_assessments`、`risk_controls`（保留 `project_id`, `zone_id`, `contractor_id`, `created_by`, `updated_by` 供 Day 8 RBAC 擴充）。
@@ -194,4 +269,29 @@
 - [x] 自動化測試：`npm run test` 共 **13 份測試檔、139 / 139 項全數通過**（含 Day 9 5 項核心評測引擎與 60 題庫驗證 `tests/day9-ai-evaluation.spec.ts`、Day 7.5 7 項、Day 7 15 項、Day 4 54 題基準集 100%、Day 1~7.5 零回歸）
 - [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0013`（68 queries, 198 rows）與 `0014`（16 queries, 48 rows），並部署 Cloudflare Worker（Version `3126b6b6-0b68-46bb-afb8-d3c71ed1fc19`）
 - [x] 正式環境 API 驗證：`GET /api/eval/overview` 回傳 60 題庫＋1 筆真實實測（`100%`）＋2 筆隔離模擬基線；`POST /api/eval/runs/execute` 匿名呼叫正確回傳 `503`
+- [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
+## Day 10：帳號管理、系統 RBAC 與北／中／南區域登入隔離
+- [x] **非破壞性 D1 Migration `0015_auth_rbac_regions.sql`（保留所有既有法規、評測與北區資料）**：
+  - 新增 6 張資料表：`regions`（`NORTH` 北區／`CENTRAL` 中區／`SOUTH` 南區）、`roles`（5 級系統角色）、`users`（PBKDF2-HMAC-SHA256 100,000 次迭代加鹽雜湊密碼，禁止明文）、`user_region_assignments`、`sessions`（SHA-256 Token 雜湊、12 小時效期、可即時撤銷）、`auth_audit_logs`。
+  - 非破壞性為 `risk_cases` 新增 `region_id`（既有 12 筆歸屬 `NORTH`）並補充中區（`RA-C01`～`RA-C04`）與南區（`RA-S01`～`RA-S04`）示範風險案件與評估版本。
+  - 建立獨立安全初始化腳本 `worker/scripts/bootstrap-super-admin.mjs`（正式 `SUPER_ADMIN` 密碼僅由環境變數傳入，絕不寫入前端或 Git）。
+- [x] **Cloudflare Worker 認證、帳號管理與後端資料隔離 API**：
+  - `GET /api/regions`、`POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`、`POST /api/auth/change-password`
+  - `GET /api/users`、`POST /api/users`、`PATCH /api/users/:id`、`POST /api/users/:id/reset-password`（管理員不可檢視原密碼；停用或重設密碼立即撤銷所有舊 Session）。
+  - `/api/risk/*` 加入後端身分與區域／承攬商強制隔離（`enforceBusinessDataScope`）：區域帳號跨區查詢回傳 `403`、承攬商查他商回傳 `403`、示範帳號存取 `/api/users` 或修改共用密碼回傳 `403`；未帶 Token 之法規問答與既有機制維持與 Flutter APP 100% 相容。
+- [x] **全新登入頁面、路由守衛與三區差異化資料**：
+  - `src/pages/auth/LoginPage.vue`：一屏完成 RWD 設計，預設「示範登入＋北區」，點擊北／中／南三張區域卡片自動帶入 `demo_north` / `demo_central` / `demo_south`（`SafeSiteDemo123!`）一鍵「進入示範平台」；切換「正式登入」時清空帳密不自動帶入任何正式憑證。
+  - `src/router/index.ts`：未登入強制導回 `/login?redirect=...`，重新整理自動呼叫 `/api/auth/me` 驗證有效 Session。
+  - `src/mock/regionalSeedFactory.ts`＋`storageRepository.ts`：北區（新竹 Fab-X1）、中區（台中 Fab-C2）、南區（台南 Fab-S3）具備獨立工地、工區、承攬商、人員、PTW、缺失與風險矩陣沙盒隔離。
+- [x] **頂部導覽列與「系統設定」帳號管理介面**：
+  - `MainLayout.vue` 頂部顯示目前區域、目前工地、示範環境標籤、使用者姓名、系統角色與登出按鈕；Demo 角色視角切換僅於示範環境顯示，不影響正式系統權限。
+  - `SettingsPage.vue`＋`AccountManagementTab.vue`：新增帳號管理（僅正式 `SUPER_ADMIN` / `REGION_ADMIN` 可見，含 9 欄位、搜尋、區域／角色篩選、新增／編輯／啟停／重設密碼）、個人資料與修改密碼（驗證原密碼）。
+
+## Day 10 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **14 份測試檔、146 / 146 項全數通過**（含 `tests/day10-auth-rbac-regions.spec.ts` 7 組涵蓋 12 項驗收場景，Day 1～9 全數零回歸）
+- [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0015`（24 queries, 296 rows written, 2.35 MB）並部署 Cloudflare Worker
+- [x] 正式環境 9 項端到端 API 實測全數通過（三區 Demo 一鍵登入、三區風險資料隔離 NORTH=12/CENTRAL=4/SOUTH=4、錯誤密碼 401、停用帳號 403、未登入 401、Demo 帳號拒絕 `/api/users` 403、區域管理員跨區拒絕 403 與本區正常查詢 200、承攬商跨公司拒絕 403、登出後撤銷 401、AI 法規問答與既有 API 相容 200）
 - [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過

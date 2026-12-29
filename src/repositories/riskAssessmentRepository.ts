@@ -8,7 +8,14 @@ import type {
   RiskMatrixConfig,
 } from '@/types/riskAssessment';
 
+import type { RegionCode } from '@/types/auth';
+
 const SANDBOX_STORAGE_KEY = 'safesite_risk_demo_sandbox_v1';
+
+function getSandboxKey(regionId?: RegionCode): string {
+  if (!regionId || regionId === 'NORTH') return SANDBOX_STORAGE_KEY;
+  return `${SANDBOX_STORAGE_KEY}_${regionId}`;
+}
 
 export interface RiskSandboxPayload {
   schemaVersion: 1;
@@ -106,11 +113,11 @@ export const riskAssessmentRepository = {
     return structuredClone(mapRawSeedToDataset(seededDemoJson));
   },
 
-  loadSandbox(): RiskSandboxPayload | null {
+  loadSandbox(regionId?: RegionCode): RiskSandboxPayload | null {
     const storage = getStorage();
     if (!storage) return null;
     try {
-      const raw = storage.getItem(SANDBOX_STORAGE_KEY);
+      const raw = storage.getItem(getSandboxKey(regionId));
       if (!raw) return null;
       const parsed = JSON.parse(raw) as RiskSandboxPayload;
       if (parsed?.schemaVersion === 1 && parsed?.dataset?.cases) {
@@ -122,7 +129,7 @@ export const riskAssessmentRepository = {
     }
   },
 
-  saveSandbox(dataset: RiskAssessmentDataset): RiskSandboxPayload {
+  saveSandbox(dataset: RiskAssessmentDataset, regionId?: RegionCode): RiskSandboxPayload {
     const payload: RiskSandboxPayload = {
       schemaVersion: 1,
       updatedAt: new Date().toISOString(),
@@ -130,15 +137,15 @@ export const riskAssessmentRepository = {
     };
     const storage = getStorage();
     if (storage) {
-      storage.setItem(SANDBOX_STORAGE_KEY, JSON.stringify(payload));
+      storage.setItem(getSandboxKey(regionId), JSON.stringify(payload));
     }
     return payload;
   },
 
-  clearSandbox(): void {
+  clearSandbox(regionId?: RegionCode): void {
     const storage = getStorage();
     if (storage) {
-      storage.removeItem(SANDBOX_STORAGE_KEY);
+      storage.removeItem(getSandboxKey(regionId));
     }
   },
 };

@@ -36,6 +36,7 @@ export interface RiskCaseRow {
     | 'PENDING_REASSESSMENT'
     | 'COMPLETED';
   is_demo_data: number;
+  region_id?: string;
   created_at: string;
   created_by: string;
   updated_at: string;
@@ -91,6 +92,7 @@ export class D1RiskAssessmentRepository {
   }
 
   async listCases(params?: {
+    regionId?: string;
     zoneId?: string;
     contractorId?: string;
     status?: string;
@@ -99,6 +101,10 @@ export class D1RiskAssessmentRepository {
     const conditions: string[] = [];
     const bindings: string[] = [];
     let idx = 1;
+    if (params?.regionId && params.regionId !== 'ALL') {
+      conditions.push(`region_id = ?${idx++}`);
+      bindings.push(params.regionId);
+    }
     if (params?.zoneId && params.zoneId !== 'ALL') {
       conditions.push(`zone_id = ?${idx++}`);
       bindings.push(params.zoneId);
