@@ -239,9 +239,9 @@
     <!-- =================================================================== -->
     <section class="row q-col-gutter-md">
       <!-- Left: Representative Monthly Trend Chart (Remaining 3 charts inside Detail Dialog) -->
-      <div class="col-12 col-lg-6">
-        <div class="ss-card q-pa-md full-height column justify-between">
-          <div>
+      <div class="col-12 col-lg-6 ss-min-w-0">
+        <div class="ss-card ss-section-card q-pa-md full-height column justify-between">
+          <div class="ss-min-w-0">
             <div class="row items-center justify-between q-col-gutter-xs q-mb-xs">
               <div class="ss-section-title">2026 年安全績效月度趨勢</div>
               <q-btn-toggle
@@ -266,10 +266,12 @@
                   : '口徑：(住院＋死亡災害人數 ÷ 累計工作總工時) × 1,000,000 ｜ 虛線為 2026 目標 0.77'
               }}
             </div>
-            <EChartBox v-if="esgOverview" :option="mainTrendChartOption" height="250px" />
+            <div class="ss-spark-wrap">
+              <EChartBox v-if="esgOverview" :option="mainTrendChartOption" height="250px" />
+            </div>
           </div>
 
-          <div class="row items-center justify-between q-pt-sm text-caption text-grey-6" style="border-top: 1px solid #e2e8f0">
+          <div class="row items-center justify-between q-pt-sm q-gutter-xs text-caption text-grey-6" style="border-top: 1px solid #e2e8f0">
             <span>資料不足之月份留空不補 0，避免誤判達標</span>
             <q-btn
               flat
@@ -285,9 +287,9 @@
       </div>
 
       <!-- Right: Regional Safety Performance Comparison Table -->
-      <div class="col-12 col-lg-6">
-        <div class="ss-card q-pa-md full-height column justify-between">
-          <div>
+      <div class="col-12 col-lg-6 ss-min-w-0">
+        <div class="ss-card ss-section-card q-pa-md full-height column justify-between">
+          <div class="ss-min-w-0">
             <div class="row items-center justify-between q-mb-xs">
               <div class="ss-section-title">區域安全績效比較</div>
               <span class="text-caption text-grey-6">
@@ -298,17 +300,18 @@
               跨區域與跨月份皆重新彙總原始分子與分母計算（絕不直接平均比率）
             </div>
 
-            <q-table
-              flat
-              bordered
-              dense
-              class="ss-table-clean"
-              row-key="regionId"
-              :rows="esgOverview?.regionComparison ?? []"
-              :columns="regionCompColumns"
-              hide-bottom
-              wrap-cells
-            >
+            <div class="ss-table-scroll">
+              <q-table
+                flat
+                bordered
+                dense
+                class="ss-table-clean"
+                row-key="regionId"
+                :rows="esgOverview?.regionComparison ?? []"
+                :columns="regionCompColumns"
+                hide-bottom
+                wrap-cells
+              >
               <template #body-cell-regionName="props">
                 <q-td :props="props">
                   <div class="text-weight-bold text-grey-9">{{ props.row.regionName }}</div>
@@ -371,7 +374,8 @@
                   </span>
                 </q-td>
               </template>
-            </q-table>
+              </q-table>
+            </div>
           </div>
 
           <!-- Concise Quick Links to Operational Modules -->
@@ -710,6 +714,20 @@ onMounted(() => {
   width: 100%;
   max-width: 100%;
   overflow: hidden;
+}
+.ss-min-w-0 {
+  min-width: 0;
+  max-width: 100%;
+}
+.ss-section-card {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.ss-table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .ss-esg-card--green {
   border-top-color: #16a34a;
