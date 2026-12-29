@@ -295,3 +295,22 @@
 - [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0015`（24 queries, 296 rows written, 2.35 MB）並部署 Cloudflare Worker
 - [x] 正式環境 9 項端到端 API 實測全數通過（三區 Demo 一鍵登入、三區風險資料隔離 NORTH=12/CENTRAL=4/SOUTH=4、錯誤密碼 401、停用帳號 403、未登入 401、Demo 帳號拒絕 `/api/users` 403、區域管理員跨區拒絕 403 與本區正常查詢 200、承攬商跨公司拒絕 403、登出後撤銷 401、AI 法規問答與既有 API 相容 200）
 - [x] `npm run typecheck`、`npm run lint`（0 errors, 0 warnings）、`npm run build`、`worker tsc --noEmit` 全部通過
+
+---
+
+## Day 11：ESG 營建工地安全績效與首頁儀表板重新設計
+- [x] **非破壞性 D1 Migration `0016_esg_safety_performance.sql`**：
+  - 新增 `esg_performance_targets`（僅收錄公開之 2026 與 2030 目標：千人率 `< 3.7` / `< 3.2`、職災死亡事故 `0 件`、重大職災發生頻率 `< 0.77`，明確標示非國家法規標準且不推算未公布年度）與 `esg_safety_metrics`（2026 全年 12 個月 × 北／中／南三區 × 承攬商明細，共 84 筆虛構模擬示範數據，涵蓋綠／黃／紅／灰四種情境，含中區 `2026-12` 缺漏資料情境與南區模擬死亡事故）。
+- [x] **ESG 計算引擎與後端 RBAC API（`esgRepository.ts`、`esgService.ts`、`GET /api/esg/overview`、`GET /api/esg/metrics/:metricCode`）**：
+  - 嚴格區分「事件及事故發生千人率（案件數 ÷ 統計人數 × 1,000）」與「重大職災發生頻率（災害人數 ÷ 累計總工時 × 1,000,000）」，死亡事故件數與人數分開紀錄，絕不含一般巡檢缺失，跨月／跨區一律重新彙總原始分子與分母（絕不直接平均比率），分母為 0 顯示「資料不足」（灰燈）。
+  - 四色燈號門檻明確標註 80% 黃燈為 SafeSite 自訂示範規則；後端強制驗證區域與承攬商存取權限（跨區／跨公司 `403`，禁止寫入 `403`）。
+- [x] **首頁儀表板四區塊重構（`DashboardPage.vue` ＋ `EsgKpiDetailDialog.vue`）**：
+  - 第一區塊（免捲動首屏）：三張並排大型 ESG 核心 KPI 卡片（數值、2026／2030 目標、四色燈號、前期變化、內嵌趨勢 Sparkline，點擊開啟完整明細與 4 張分析圖表）。
+  - 第二區塊：今日工地安全概況（5 項事前預防領先指標：即時在場人數、今日高風險作業、待改善缺失、逾期未改善、缺失改善完成率）。
+  - 第三區塊：AI 工安法規快速問答（含 5 項常用快捷選項）。
+  - 第四區塊：2026 月度代表性趨勢圖（含年度目標線與 80% 示範預警線）＋區域安全績效比較表。
+
+## Day 11 驗收紀錄
+- [x] 自動化測試：`npm run test` 共 **15 份測試檔、151 / 151 項全數通過**（含 `tests/day11-esg-performance.spec.ts` 5 項核心計算／四燈號／跨區彙總／分母為 0／RBAC 驗證，Day 1～10 全數零回歸）
+- [x] 先完成遠端 D1 完整 SQL 備份，再套用本機與遠端非破壞性 Migration `0016`（89 queries, 363 rows written, 2.41 MB）並部署 Cloudflare Worker（Version `1e9458cb-029b-4746-883d-a7c0634fa9f1`）
+- [x] `npm run typecheck`、`npm run lint`（0 errors）、`npm run build`、`worker tsc --noEmit` 全部通過

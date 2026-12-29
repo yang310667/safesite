@@ -13,6 +13,8 @@ import { D1RegulationRepository } from './repositories/regulationRepository';
 import { D1RiskAssessmentRepository } from './repositories/riskAssessmentRepository';
 import { D1AiEvalRepository } from './repositories/aiEvalRepository';
 import { D1AuthRepository, type RegionCode, type SystemRoleCode } from './repositories/authRepository';
+import { D1EsgRepository } from './repositories/esgRepository';
+import { buildEsgOverview } from './services/esgService';
 import {
   authenticateSessionToken,
   changeOwnPassword,
@@ -967,6 +969,94 @@ export default {
             return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
           }
           return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+        }
+      }
+
+      // =====================================================================
+      // ESG CONSTRUCTION SAFETY PERFORMANCE ENDPOINTS (Read-only + Server RBAC)
+      // =====================================================================
+      if (pathname.startsWith('/api/esg/')) {
+        if (request.method !== 'GET') {
+          return jsonResponse(
+            {
+              ok: false,
+              error: 'ESG 工安績效資料採唯讀彙總呈現，示範帳號或匿名使用者不可修改正式統計資料。',
+            },
+            403,
+            corsHeaders
+          );
+        }
+
+        const rawBearer = extractBearerToken(request);
+        let authCtx = null;
+        if (rawBearer) {
+          const authRepo = new D1AuthRepository(env.DB);
+          const authRes = await authenticateSessionToken(authRepo, rawBearer);
+          if (!authRes.ok) {
+            return jsonResponse({ ok: false, error: authRes.error }, authRes.status, corsHeaders);
+          }
+          authCtx = authRes.data;
+        }
+
+        const esgRepo = new D1EsgRepository(env.DB);
+        const yearParam = Number(url.searchParams.get('year') || '2026');
+        const periodParam = (url.searchParams.get('period') || 'YTD').trim();
+        const regionParam = (url.searchParams.get('regionId') || '').trim() || undefined;
+        const siteParam = (url.searchParams.get('siteId') || '').trim() || undefined;
+        const contractorParam = (url.searchParams.get('contractorId') || '').trim() || undefined;
+
+        if (pathname === '/api/esg/overview') {
+          const result = await buildEsgOverview(esgRepo, {
+            authCtx,
+            year: yearParam,
+            period: periodParam,
+            regionId: regionParam,
+            siteId: siteParam,
+            contractorId: contractorParam,
+          });
+          if (!result.ok) {
+            return jsonResponse({ ok: false, error: result.error }, result.status, corsHeaders);
+          }
+          return jsonResponse({ ok: true, ...result.data }, 200, corsHeaders);
+        }
+
+        const metricMatch = pathname.match(/^\/api\/esg\/metrics\/([A-Z0-9_]+)$/);
+        if (metricMatch) {
+          const metricCode = metricMatch[1];
+          const result = await buildEsgOverview(esgRepo, {
+            authCtx,
+            year: yearParam,
+            period: periodParam,
+            regionId: regionParam,
+            siteId: siteParam,
+            contractorId: contractorParam,
+          });
+          if (!result.ok) {
+            return jsonResponse({ ok: false, error: result.error }, result.status, corsHeaders);
+          }
+          const kpi = result.data.kpis.find((k) => k.code === metricCode);
+          if (!kpi) {
+            return jsonResponse({ ok: false, error: '找不到指定之 ESG 績效指標代碼。' }, 404, corsHeaders);
+          }
+          return jsonResponse(
+            {
+              ok: true,
+              kpi,
+              year: result.data.year,
+              period: result.data.period,
+              periodLabel: result.data.periodLabel,
+              totals: result.data.totals,
+              monthlyTrends: result.data.monthlyTrends,
+              regionComparison: result.data.regionComparison,
+              targets: result.data.targets,
+              disclaimer: result.data.disclaimer,
+              warningThresholdDisclaimer: result.data.warningThresholdDisclaimer,
+              sourceReference: result.data.sourceReference,
+              lastUpdatedAt: result.data.lastUpdatedAt,
+            },
+            200,
+            corsHeaders
+          );
         }
       }
 

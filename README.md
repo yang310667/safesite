@@ -1,7 +1,7 @@
 # SafeSite — 智慧工地安全管理平台
 
-> **Day 1 ~ Day 10 整合版本（帳號權限 RBAC ＋ 北／中／南區域登入隔離 ＋ AI 法規快查與品質評測）**  
-> 支援 **北／中／南三區一鍵示範登入、正式帳號 PBKDF2 安全認證與可撤銷 Session、5 級系統 RBAC 帳號管理與後端強制區域／承攬商資料隔離**，並整合 **AI 工安法規快查（6 部完整台灣官方職安法規＋2027 新制專區，867 條＋51 件官方附表）、5×5 風險矩陣評估（北／中／南共 20 筆示範案件）與 60 題 AI 問答品質評測**。
+> **Day 1 ~ Day 11 整合版本（ESG 營建工地安全績效戰情室 ＋ 帳號權限 RBAC ＋ 北／中／南區域隔離 ＋ AI 法規快查與評測）**  
+> 參考公開 ESG 營建工地安全管理目標（2025 永續報告書第 171 頁），導入 **三項核心 ESG 落後指標（千人率、職災死亡事故、重大職災發生頻率）＋五項事前預防領先指標＋四級燈號與原始分子分母跨區彙總**，整合 **北／中／南三區一鍵示範登入、PBKDF2 安全認證與 5 級 RBAC 帳號管理**、**AI 工安法規快查（867 條＋51 件官方附表＋2027 新制專區）**、**5×5 風險矩陣評估** 與 **60 題 AI 問答品質評測**。
 
 ---
 
@@ -10,7 +10,7 @@
 - **業務資料持久化（既有模組）**：`LocalStorage`（Schema v2 無損遷移）+ `IndexedDB`（現場照片儲存）
 - **法規快查、版本治理與 2027 新制後端（獨立 Cloudflare Worker）**：
   - `worker/`：Cloudflare Workers + TypeScript + Cron Trigger (`0 2 * * 1`)
-  - 資料庫：Cloudflare D1（25 張資料表，Migration `0001`～`0015`：法規與版本治理 11 表＋風險矩陣評估 5 表＋AI 品質評測 3 表＋帳號權限與區域隔離 6 表 `regions`, `roles`, `users`, `user_region_assignments`, `sessions`, `auth_audit_logs`）
+  - 資料庫：Cloudflare D1（27 張資料表，Migration `0001`～`0016`：法規與版本治理 11 表＋風險矩陣評估 5 表＋AI 品質評測 3 表＋帳號權限與區域隔離 6 表＋ESG 營建工安績效 2 表 `esg_performance_targets`, `esg_safety_metrics`）
   - 法規與官方附表匯入：`worker/scripts/import-moj-regulations.mjs`、`worker/scripts/extract-day6-attachments-and-reforms.mjs` 與 `worker/scripts/check-moj-updates.mjs` 從政府資料開放平臺（`data.gov.tw` 18289／18290）逐字匯入官方 XML 原文與 PDF 附表連結，區分**法規修正日與個別條文／附表生效日**，自動辨識已刪除條文（`repealed`）與部分延後施行條文（`pending`）。
   - **時間與版本感知分層 RAG + 完整性驗證 + 智慧標記**：
     1. 支援 `asOfDate`（預設 `Asia/Taipei` 當日）與 `queryMode`（`current` 現行法規／`upcoming` 預告新制／`compare` 新舊比較），隔離未生效新條文、保留舊版本回退能力，並嚴格區分 `2027-01-01` 元旦新制與 `2027-07-01` 分階段施行條文。
@@ -33,7 +33,7 @@ npm run dev
 cd worker
 npm install
 
-# 依序套用 0001 ~ 0015 D1 Migration 至本機 SQLite D1
+# 依序套用 0001 ~ 0016 D1 Migration 至本機 SQLite D1
 for m in migrations/00*.sql; do
   npx wrangler d1 execute safesite-regulations --local --file="$m" --yes
 done
@@ -46,7 +46,7 @@ SAFESITE_ADMIN_USERNAME=safesite_admin SAFESITE_ADMIN_PASSWORD='<StrongPassword>
 npm run dev
 ```
 
-### 3. 品質檢查與自動化測試（14 份測試檔，146 項測試＋54 題 Day 4 基準集＋60 題 Day 9 評測題庫）
+### 3. 品質檢查與自動化測試（15 份測試檔，151 項測試＋54 題 Day 4 基準集＋60 題 Day 9 評測題庫）
 ```bash
 npm run typecheck
 npm run lint
