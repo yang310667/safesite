@@ -39,8 +39,9 @@
         indicator-color="primary"
         class="text-grey-7"
       >
-        <q-tab name="lookup" icon="gavel" label="AI 法規快查" />
-        <q-tab name="kb" icon="menu_book" label="知識庫總覽與條文" />
+        <q-tab name="lookup" icon="gavel" label="AI 法規與工安快查" />
+        <q-tab name="kb" icon="menu_book" label="法規知識庫與條文" />
+        <q-tab name="professional_kb" icon="auto_stories" label="工安專業知識庫" />
         <q-tab name="governance" icon="admin_panel_settings" label="審核與版本治理（管理員）" />
         <q-tab name="reforms" icon="new_releases" label="2027 職安新制" />
         <q-tab name="eval" icon="fact_check" label="AI 品質評測" />
@@ -50,6 +51,11 @@
     <KnowledgeBaseBrowserTab
       v-if="activeModuleTab === 'kb'"
       :target-article-id="kbTargetArticleId"
+    />
+
+    <ProfessionalKnowledgeTab
+      v-else-if="activeModuleTab === 'professional_kb'"
+      @ask-term="handleAskProfessionalTerm"
     />
 
     <RegulationGovernanceTab v-else-if="activeModuleTab === 'governance'" />
@@ -286,8 +292,54 @@
           <q-btn outline color="primary" icon="refresh" label="重新嘗試查詢" @click="runSearch" />
         </div>
 
-        <!-- STATE: ANSWERED (Day 7 Field-Ready 6-Section Presentation: Direct Answer -> Key Numbers -> Conditions/Cross-Law -> Diff -> Notes -> Collapsible Verbatim Text) -->
+        <!-- STATE: ANSWERED -->
         <div v-else-if="queryResult?.status === 'answered'" class="q-gutter-md">
+          <!-- 0. Explicit Knowledge Source Type Banner (Statutory vs Professional KB vs Owner Standard) -->
+          <div
+            v-if="queryResult.knowledgeSourceType"
+            class="ss-card q-pa-sm q-px-md"
+            :style="{
+              borderLeft:
+                queryResult.knowledgeSourceType === 'PROFESSIONAL_KB'
+                  ? '4px solid #4338ca'
+                  : queryResult.knowledgeSourceType === 'OWNER_STANDARD'
+                    ? '4px solid #d97706'
+                    : '4px solid #0f766e',
+              background:
+                queryResult.knowledgeSourceType === 'PROFESSIONAL_KB'
+                  ? '#eef2ff'
+                  : queryResult.knowledgeSourceType === 'OWNER_STANDARD'
+                    ? '#fffbeb'
+                    : '#f0fdfa',
+            }"
+          >
+            <div class="row items-center q-gutter-sm">
+              <q-icon
+                :name="
+                  queryResult.knowledgeSourceType === 'PROFESSIONAL_KB'
+                    ? 'auto_stories'
+                    : queryResult.knowledgeSourceType === 'OWNER_STANDARD'
+                      ? 'lock'
+                      : 'gavel'
+                "
+                :color="
+                  queryResult.knowledgeSourceType === 'PROFESSIONAL_KB'
+                    ? 'indigo-8'
+                    : queryResult.knowledgeSourceType === 'OWNER_STANDARD'
+                      ? 'amber-9'
+                      : 'teal-8'
+                "
+                size="20px"
+              />
+              <div class="text-subtitle2 text-weight-bold text-grey-10">
+                資料來源類型：{{ queryResult.knowledgeSourceLabel }}
+              </div>
+            </div>
+            <div v-if="queryResult.legalVsAdvisoryNotice" class="text-caption text-grey-8 q-mt-xs">
+              {{ queryResult.legalVsAdvisoryNotice }}
+            </div>
+          </div>
+
           <!-- 1. Direct Answer Card (Always first for fast field comprehension!) -->
           <div class="ss-card q-pa-md">
             <div class="row items-center justify-between q-mb-sm q-col-gutter-xs">
@@ -785,6 +837,7 @@ import PageHeader from '@/components/common/PageHeader.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import HighlightedLegalText from '@/components/regulations/HighlightedLegalText.vue';
 import KnowledgeBaseBrowserTab from '@/components/regulations/KnowledgeBaseBrowserTab.vue';
+import ProfessionalKnowledgeTab from '@/components/regulations/ProfessionalKnowledgeTab.vue';
 import RegulationGovernanceTab from '@/components/regulations/RegulationGovernanceTab.vue';
 import NewReforms2027Tab from '@/components/regulations/NewReforms2027Tab.vue';
 import AiEvalQualityTab from '@/components/regulations/AiEvalQualityTab.vue';
@@ -793,7 +846,14 @@ import ReformDiffViewer from '@/components/regulations/ReformDiffViewer.vue';
 const $q = useQuasar();
 const route = useRoute();
 
-const activeModuleTab = ref<'lookup' | 'kb' | 'governance' | 'reforms' | 'eval'>('lookup');
+const activeModuleTab = ref<'lookup' | 'kb' | 'professional_kb' | 'governance' | 'reforms' | 'eval'>('lookup');
+
+function handleAskProfessionalTerm(q: string) {
+  activeModuleTab.value = 'lookup';
+  queryText.value = q;
+  queryTimeMode.value = 'current';
+  void nextTick(() => runSearch());
+}
 const kbTargetArticleId = ref<string | null>(null);
 const topicsExpanded = ref(true);
 const queryTimeMode = ref<QueryMode>('current');

@@ -214,12 +214,58 @@ export interface RegulationHighlight {
   endOffset: number;
 }
 
+export type KnowledgeSourceType = 'STATUTORY_LAW' | 'PROFESSIONAL_KB' | 'OWNER_STANDARD' | 'HYBRID';
+
+export interface ProfessionalKnowledgeEntry {
+  id: string;
+  category: string;
+  zhName: string;
+  enName: string;
+  abbreviations: string[];
+  synonyms: string[];
+  definition: string;
+  siteApplication: string;
+  managementKeyPoints: string[];
+  referenceSource: string;
+  referenceVersion: string;
+  referenceUrl: string;
+  dataType: 'PROFESSIONAL_TERMINOLOGY' | 'MANAGEMENT_METHOD' | 'SEMICONDUCTOR_FAB_PRACTICE' | string;
+  dataTypeLabel: string;
+  reviewStatus: 'DRAFT' | 'PENDING_HUMAN_REVIEW' | 'HUMAN_VERIFIED' | 'ARCHIVED' | string;
+  reviewStatusLabel: string;
+  sourceCheckStatus: string;
+  sourceCheckNote: string;
+  relatedLawNote: string;
+  isActive: boolean;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+}
+
+export interface ProfessionalKnowledgeListResponse {
+  ok: boolean;
+  knowledgeBaseType: string;
+  knowledgeBaseLabel: string;
+  governanceNotice: string;
+  total: number;
+  page: number;
+  pageSize: number;
+  categories: string[];
+  reviewSummary: Record<string, number>;
+  items: ProfessionalKnowledgeEntry[];
+}
+
 export interface RegulationQueryResponse {
   queryLogId: string | null;
   status: 'answered' | 'clarification_required' | 'insufficient_evidence' | 'error';
   answer: string;
-  answerMode: 'LLM_SYNTHESIZED' | 'RULE_BASED_VERIFIED' | 'CLARIFICATION' | 'REFUSED';
-  llmStatus: 'USED' | 'API_KEY_NOT_CONFIGURED' | 'TIMEOUT_FALLBACK' | 'ERROR_FALLBACK' | 'SKIPPED';
+  answerMode: string;
+  llmStatus: string;
+  directMatchStatus?: string;
+  knowledgeSourceType?: KnowledgeSourceType;
+  knowledgeSourceLabel?: string;
+  legalVsAdvisoryNotice?: string;
+  ownerStandardStatus?: string;
+  professionalKnowledgeEntries?: ProfessionalKnowledgeEntry[];
   keyRequirements: KeyRequirementCard[];
   applicableConditions: string[];
   exceptions: string[];
@@ -956,5 +1002,26 @@ export const regulationApiService = {
     } finally {
       clearTimeout(timer);
     }
+  },
+
+  async fetchProfessionalKnowledge(params?: {
+    q?: string;
+    category?: string;
+    dataType?: string;
+    reviewStatus?: string;
+  }): Promise<ProfessionalKnowledgeListResponse> {
+    const base = getRegulationApiBaseUrl();
+    if (!base) throw new Error('尚未設定後端 API 網址。');
+    const qs = new URLSearchParams();
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.category && params.category !== 'ALL') qs.set('category', params.category);
+    if (params?.dataType && params.dataType !== 'ALL') qs.set('dataType', params.dataType);
+    if (params?.reviewStatus && params.reviewStatus !== 'ALL') {
+      qs.set('reviewStatus', params.reviewStatus);
+    }
+    const queryStr = qs.toString();
+    return fetchJsonWithTimeout<ProfessionalKnowledgeListResponse>(
+      `${base}/api/knowledge/professional${queryStr ? `?${queryStr}` : ''}`
+    );
   },
 };

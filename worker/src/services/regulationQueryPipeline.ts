@@ -1560,6 +1560,15 @@ export async function executeRegulationQuery(
   const selectedIds = new Set<string>();
   const maxSelected = intent.isMultiLawQuery ? 5 : 4;
 
+  // Always preserve explicitly pinned articles (e.g., explicit article-number lookup) first
+  for (const c of rankedCandidates) {
+    if (selectedArticles.length >= maxSelected) break;
+    if (pinnedArticleIds.has(c.art.id) && !selectedIds.has(c.art.id)) {
+      selectedArticles.push(c.art);
+      selectedIds.add(c.art.id);
+    }
+  }
+
   if (intent.isMultiLawQuery) {
     const targetPcodes =
       intent.explicitPcodes.length >= 2 ? intent.explicitPcodes : sources.prioritizedPcodes.slice(0, 2);

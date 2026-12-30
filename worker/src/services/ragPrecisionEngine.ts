@@ -304,7 +304,12 @@ export function pruneIrrelevantRankedArticles(
 ): RegulationArticleRecord[] {
   if (ranked.length === 0) return [];
   const topScore = ranked[0].score;
-  const minThreshold = Math.max(25, topScore * 0.45);
+  const isStrictPrecisionDomain =
+    day7.topic === '安全母索及墜落防護' ||
+    day7.topic === '吊掛作業' ||
+    day7.topic === '局限空間' ||
+    day7.topic === '臨時用電';
+  const minThreshold = isStrictPrecisionDomain ? Math.max(25, topScore * 0.45) : 15;
 
   const kept: RegulationArticleRecord[] = [];
   for (const item of ranked) {

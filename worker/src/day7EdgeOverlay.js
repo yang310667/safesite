@@ -517,7 +517,7 @@ function scoreArticle(art, intent, query, reqArticleBoosts) {
   if (objHits > 0 && purpHits > 0) score += 35;
 
   // Numeric content boost
-  if (intent.numericRequired && /[０-９0-9一二三四五六七八九十百千萬○．\.]+(公尺|公分|公斤|伏特|年|度|百分之|%)/.test(art.full_text || '')) {
+  if (intent.numericRequired && /[０-９0-9一二三四五六七八九十百千萬○．.]+(公尺|公分|公斤|伏特|年|度|百分之|%)/.test(art.full_text || '')) {
     score += 10;
   }
 
@@ -639,7 +639,7 @@ function buildHighlights(citations, query, intent) {
       });
     };
     // Highlight numeric values & units
-    const numRe = /(?:[0-9０-９一二三四五六七八九十百千萬○．\.]+(?:公尺|公分|公釐|公斤|伏特|年|度|條|名|人|平方公尺|小時)|百分之[一二三四五六七八九十]+|L=4（H-3）|H≧3\.8|L≦10)/g;
+    const numRe = /(?:[0-9０-９一二三四五六七八九十百千萬○．.]+(?:公尺|公分|公釐|公斤|伏特|年|度|條|名|人|平方公尺|小時)|百分之[一二三四五六七八九十]+|L=4（H-3）|H≧3\.8|L≦10)/g;
     let m;
     while ((m = numRe.exec(text)) !== null && spans.length < 40) {
       pushSpan(m.index, m.index + m[0].length, 'numeric', '法定數值與單位');
@@ -1111,7 +1111,7 @@ export default {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', ...corsHeaders } }
       );
-    } catch (err) {
+    } catch {
       // Safe fallback to Day 6 handler if anything unexpected occurs
       return day6.fetch(request, env, ctx);
     }
