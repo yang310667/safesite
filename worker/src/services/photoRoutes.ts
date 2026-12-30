@@ -10,9 +10,12 @@ import {
   buildSafeR2ObjectKey,
   detectImageMimeFromMagicBytes,
   sha256Hex,
-  type PhotoAuthResult,
 } from './photoSecurity';
-import { resolveRegionalAccess, writeDeniedStatus } from './regionalScope';
+import {
+  resolveRegionalAccess,
+  writeDeniedStatus,
+  type ResolvedRegionalAccess,
+} from './regionalScope';
 
 const DEFAULT_MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -77,33 +80,95 @@ function serializeRecord(row: PhotoRecordRow & { assets?: PhotoAssetRow[] }) {
 
 function canReadRecord(
   record: PhotoRecordRow,
-  auth: PhotoAuthResult,
-  allowedRegionId?: string,
-  enforceRegionIsolation = false
+  access: ResolvedRegionalAccess
 ): { ok: true } | { ok: false; status: 401 | 403 | 503; error: string } {
+  const auth = access.writeAuth;
+  const enforceRegionIsolation = Boolean(access.authCtx);
   const recRegion = (record.region_id || 'NORTH').toUpperCase();
-  if (enforceRegionIsolation && allowedRegionId && recRegion !== allowedRegionId) {
+
+  if (access.isGeneralUser) {
+    return {
+      ok: false,
+      status: 403,
+      error: '存取遭拒：一般人員角色無法查閱工地照片紀錄管理資料。',
+    };
+  }
+  if (enforceRegionIsolation && recRegion !== access.effectiveRegionId) {
     return {
       ok: false,
       status: 403,
       error: '存取遭拒：您無權讀取其他區域之工地照片紀錄。',
     };
   }
+  if (
+    access.effectiveContractorId &&
+    record.contractor_id &&
+    record.contractor_id !== access.effectiveContractorId
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: '存取遭拒：承攬商僅可查閱所屬公司之工地照片紀錄。',
+    };
+  }
+  if (
+    access.effectiveContractorId &&
+    !record.contractor_id &&
+    record.visibility !== 'public_demo'
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: '存取遭拒：承攬商無權存取未歸屬本公司之私有照片紀錄。',
+    };
+  }
+
+  // Public demo showcase records are readable within authorized region
   if (record.is_demo === 1 && record.visibility === 'public_demo') {
     return { ok: true };
   }
-  if (!auth.authorized) {
+
+  // Non-public or formal private photos MUST be authenticated!
+  if (!access.authCtx && !auth.authorized) {
     return {
       ok: false,
-      status: auth.statusIfDenied,
-      error: auth.error || '非公開照片紀錄需要授權憑證方可讀取。',
+      status: 401,
+      error: '未登入或缺少授權憑證：非公開工地照片與 R2 私有檔案僅限授權帳號下載。',
     };
   }
+
+  // Demo isolation: Demo sessions can NEVER read formal (is_demo = 0) private R2 files!
+  if (access.isDemoSession && record.is_demo === 0) {
+    return {
+      ok: false,
+      status: 403,
+      error: '存取遭拒：示範帳號僅限存取隔離之示範資料，不可下載正式私有照片檔案。',
+    };
+  }
+
+  // Formal accounts with region safety/admin/viewer role may read private records in their authorized region;
+  // CONTRACTOR may read own contractor's records; legacy token checks owner/admin.
+  if (access.authCtx) {
+    const role = access.authCtx.user.roleCode;
+    if (
+      (role === 'SUPER_ADMIN' ||
+        role === 'REGION_ADMIN' ||
+        role === 'SAFETY_OFFICER' ||
+        role === 'VIEWER') &&
+      !access.isDemoSession
+    ) {
+      return { ok: true };
+    }
+    if (role === 'CONTRACTOR' && record.contractor_id === access.effectiveContractorId) {
+      return { ok: true };
+    }
+  }
+
   if (!auth.isAdmin && record.created_by !== auth.userId) {
     return {
       ok: false,
       status: 403,
-      error: '無權限讀取其他使用者建立之測試照片紀錄。',
+      error: '無權限讀取其他使用者建立之私有照片紀錄。',
     };
   }
   return { ok: true };
@@ -111,12 +176,12 @@ function canReadRecord(
 
 function canMutateRecord(
   record: PhotoRecordRow,
-  auth: PhotoAuthResult,
-  deniedStatus: 401 | 403 | 503,
-  allowedRegionId?: string,
-  enforceRegionIsolation = false
+  access: ResolvedRegionalAccess,
+  deniedStatus: 401 | 403 | 503
 ): { ok: true } | { ok: false; status: 401 | 403 | 503; error: string } {
-  if (!auth.authorized) {
+  const auth = access.writeAuth;
+  const enforceRegionIsolation = Boolean(access.authCtx);
+  if (!access.canMutatePhotos || !auth.authorized) {
     return {
       ok: false,
       status: deniedStatus,
@@ -124,11 +189,25 @@ function canMutateRecord(
     };
   }
   const recRegion = (record.region_id || 'NORTH').toUpperCase();
-  if (enforceRegionIsolation && allowedRegionId && recRegion !== allowedRegionId) {
+  if (enforceRegionIsolation && recRegion !== access.effectiveRegionId) {
     return {
       ok: false,
       status: 403,
       error: '存取遭拒：您無權異動其他區域之工地照片紀錄。',
+    };
+  }
+  if (access.isDemoSession && record.is_demo === 0) {
+    return {
+      ok: false,
+      status: 403,
+      error: '存取遭拒：示範帳號不得修改或刪除正式工地照片紀錄。',
+    };
+  }
+  if (access.effectiveContractorId && record.contractor_id !== access.effectiveContractorId) {
+    return {
+      ok: false,
+      status: 403,
+      error: '存取遭拒：承攬商僅可修改所屬公司之工地照片紀錄。',
     };
   }
   if (record.visibility === 'public_demo' && !auth.isAdmin) {
@@ -208,8 +287,14 @@ export async function handlePhotoRoutes(
   const access = accessRes.access;
   const auth = access.writeAuth;
   const effectiveRegionId = access.effectiveRegionId;
-  const enforceRegionIsolation = Boolean(access.authCtx);
   const deniedStatus = writeDeniedStatus(access);
+  if (access.isGeneralUser) {
+    return jsonResp(
+      { ok: false, error: '存取遭拒：一般人員角色僅可使用 AI 工安快查與個人進場資訊。' },
+      403,
+      corsHeaders
+    );
+  }
   const clientIp = request.headers.get('CF-Connecting-IP') || 'local';
   const maxBytes = Math.max(
     1024 * 100,
@@ -317,8 +402,8 @@ export async function handlePhotoRoutes(
       );
     }
 
-    const canBefore = canReadRecord(beforeRec, auth, effectiveRegionId, enforceRegionIsolation);
-    const canAfter = canReadRecord(afterRec, auth, effectiveRegionId, enforceRegionIsolation);
+    const canBefore = canReadRecord(beforeRec, access);
+    const canAfter = canReadRecord(afterRec, access);
     if (!canBefore.ok) {
       return jsonResp({ ok: false, error: canBefore.error }, canBefore.status, corsHeaders);
     }
@@ -334,7 +419,7 @@ export async function handlePhotoRoutes(
       relatedCaseId,
       description,
       createdBy: auth.userId,
-      isDemo: false,
+      isDemo: access.isDemoSession,
       visibility: 'private_test',
       regionId: effectiveRegionId,
     });
@@ -400,16 +485,31 @@ export async function handlePhotoRoutes(
       isAdmin: auth.isAdmin,
     });
 
+    const filteredRecords = result.records.filter((r) => {
+      if (access.isDemoSession && r.is_demo === 0) return false;
+      if (access.effectiveContractorId && r.contractor_id !== access.effectiveContractorId) {
+        return false;
+      }
+      return true;
+    });
+
     return jsonResp(
       {
         ok: true,
         regionId: effectiveRegionId,
         authorizedView: auth.authorized,
-        total: result.total,
+        total: access.isDemoSession || access.effectiveContractorId ? filteredRecords.length : result.total,
         page: result.page,
         pageSize: result.pageSize,
-        totalPages: Math.max(1, Math.ceil(result.total / result.pageSize)),
-        records: result.records.map(serializeRecord),
+        totalPages: Math.max(
+          1,
+          Math.ceil(
+            (access.isDemoSession || access.effectiveContractorId
+              ? filteredRecords.length
+              : result.total) / result.pageSize
+          )
+        ),
+        records: filteredRecords.map(serializeRecord),
       },
       200,
       corsHeaders
@@ -444,7 +544,20 @@ export async function handlePhotoRoutes(
     const zoneId = String(body.zoneId || body.zone_id || '').trim().slice(0, 64);
     const zoneName = String(body.zoneName || body.zone_name || zoneId).trim().slice(0, 64);
     const category = String(body.category || '').trim();
-    const contractorId = String(body.contractorId || body.contractor_id || '').trim().slice(0, 64) || null;
+    const requestedContractorId =
+      String(body.contractorId || body.contractor_id || '').trim().slice(0, 64) || null;
+    if (
+      access.effectiveContractorId &&
+      requestedContractorId &&
+      requestedContractorId !== access.effectiveContractorId
+    ) {
+      return jsonResp(
+        { ok: false, error: '存取遭拒：承攬商僅可為所屬公司建立工地照片紀錄。' },
+        403,
+        corsHeaders
+      );
+    }
+    const contractorId = access.effectiveContractorId ?? requestedContractorId;
     const contractorName = String(body.contractorName || body.contractor_name || '').trim().slice(0, 100);
     const description = String(body.description || '').trim().slice(0, 1000);
     const workType = String(body.workType || body.work_type || '').trim().slice(0, 80);
@@ -476,13 +589,7 @@ export async function handlePhotoRoutes(
     const sanitizedId = rawId && /^[A-Za-z0-9_-]{6,64}$/.test(rawId) ? rawId : `photo-${crypto.randomUUID().slice(0, 12)}`;
     const existing = await repo.getRecordById(sanitizedId);
     if (existing) {
-      const scope = canMutateRecord(
-        existing,
-        auth,
-        deniedStatus,
-        effectiveRegionId,
-        enforceRegionIsolation
-      );
+      const scope = canMutateRecord(existing, access, deniedStatus);
       if (!scope.ok) {
         return jsonResp({ ok: false, error: scope.error }, scope.status, corsHeaders);
       }
@@ -514,7 +621,7 @@ export async function handlePhotoRoutes(
       createdBy: auth.userId,
       capturedAt,
       capturedTimeSource,
-      isDemo: false,
+      isDemo: access.isDemoSession,
       visibility: 'private_test',
     });
 
@@ -535,7 +642,7 @@ export async function handlePhotoRoutes(
     if (!record) {
       return jsonResp({ ok: false, error: '找不到指定的照片紀錄。' }, 404, corsHeaders);
     }
-    const readCheck = canReadRecord(record, auth, effectiveRegionId, enforceRegionIsolation);
+    const readCheck = canReadRecord(record, access);
     if (!readCheck.ok) {
       return jsonResp({ ok: false, error: readCheck.error }, readCheck.status, corsHeaders);
     }
@@ -595,13 +702,7 @@ export async function handlePhotoRoutes(
       return jsonResp({ ok: false, error: '找不到對應的照片紀錄，請先建立紀錄再上傳影像。' }, 404, corsHeaders);
     }
 
-    const writeCheck = canMutateRecord(
-      record,
-      auth,
-      deniedStatus,
-      effectiveRegionId,
-      enforceRegionIsolation
-    );
+    const writeCheck = canMutateRecord(record, access, deniedStatus);
     if (!writeCheck.ok) {
       return jsonResp({ ok: false, error: writeCheck.error }, writeCheck.status, corsHeaders);
     }
@@ -761,7 +862,7 @@ export async function handlePhotoRoutes(
       if (!record) {
         return jsonResp({ ok: false, error: '找不到指定的照片紀錄。' }, 404, corsHeaders);
       }
-      const readCheck = canReadRecord(record, auth);
+      const readCheck = canReadRecord(record, access);
       if (!readCheck.ok) {
         return jsonResp({ ok: false, error: readCheck.error }, readCheck.status, corsHeaders);
       }

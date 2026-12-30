@@ -70,6 +70,10 @@ export const useAuthStore = defineStore('auth', () => {
   );
 
   // Strict RBAC flags (NEVER granted to Demo accounts!)
+  const permissions = computed<string[]>(() => authSession.value?.permissions ?? []);
+  function hasPermission(code: string): boolean {
+    return permissions.value.includes(code);
+  }
   const isSuperAdmin = computed(
     () => !isDemoSession.value && systemRole.value === 'SUPER_ADMIN'
   );
@@ -78,6 +82,14 @@ export const useAuthStore = defineStore('auth', () => {
       !isDemoSession.value &&
       (systemRole.value === 'SUPER_ADMIN' || systemRole.value === 'REGION_ADMIN')
   );
+  const canViewAuditLogs = computed(
+    () =>
+      !isDemoSession.value &&
+      (systemRole.value === 'SUPER_ADMIN' ||
+        systemRole.value === 'REGION_ADMIN' ||
+        hasPermission('SYSTEM_VIEW_AUDIT'))
+  );
+  const isGeneralUser = computed(() => systemRole.value === 'GENERAL_USER');
   const canSwitchDemoRole = computed(() => isDemoSession.value || !authSession.value);
 
   const currentUser = computed<User>(() => {
@@ -280,6 +292,10 @@ export const useAuthStore = defineStore('auth', () => {
     isDemoSession,
     isSuperAdmin,
     canManageAccounts,
+    canViewAuditLogs,
+    isGeneralUser,
+    permissions,
+    hasPermission,
     canSwitchDemoRole,
     activeRegion,
     authorizedRegions,

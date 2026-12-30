@@ -18,12 +18,18 @@ import { buildEsgOverview } from './services/esgService';
 import {
   authenticateSessionToken,
   changeOwnPassword,
+  completePasswordResetWithToken,
   createUserByAdmin,
   enforceBusinessDataScope,
   extractBearerToken,
+  getRbacMatrixForAdmin,
+  hasPermission,
+  listAuditLogsForAdmin,
+  listLoginLogsForAdmin,
   listUsersForAdmin,
   loginUser,
   logoutSessionToken,
+  recordSecurityAuditEvent,
   resetPasswordByAdmin,
   switchSessionRegion,
   updateUserByAdmin,
@@ -803,6 +809,39 @@ export default {
           password: typeof body.password === 'string' ? body.password : '',
           regionId: typeof body.regionId === 'string' ? body.regionId : undefined,
           userAgent: request.headers.get('User-Agent') || '',
+          ipAddress: clientIp,
+        });
+        if (!res.ok) {
+          return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+        }
+        return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+      }
+
+      // POST /api/auth/complete-password-reset (Redeem admin-issued one-time reset token)
+      if (request.method === 'POST' && pathname === '/api/auth/complete-password-reset') {
+        const clientIp =
+          request.headers.get('CF-Connecting-IP') ||
+          request.headers.get('X-Forwarded-For') ||
+          'local-client';
+        const rate = checkRateLimit(`pwd-reset:${clientIp}`, 10, 60);
+        if (!rate.allowed) {
+          return jsonResponse(
+            { ok: false, error: `操作過於頻繁，請於 ${rate.retryAfterSec} 秒後再試。` },
+            429,
+            corsHeaders
+          );
+        }
+        let body: { resetToken?: unknown; newPassword?: unknown };
+        try {
+          body = (await request.json()) as typeof body;
+        } catch {
+          return jsonResponse({ ok: false, error: '請提供有效之 JSON 格式。' }, 400, corsHeaders);
+        }
+        const authRepo = new D1AuthRepository(env.DB);
+        const res = await completePasswordResetWithToken(authRepo, {
+          resetToken: typeof body.resetToken === 'string' ? body.resetToken : '',
+          newPassword: typeof body.newPassword === 'string' ? body.newPassword : '',
+          ipAddress: clientIp,
         });
         if (!res.ok) {
           return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
@@ -814,7 +853,11 @@ export default {
       if (request.method === 'POST' && pathname === '/api/auth/logout') {
         const authRepo = new D1AuthRepository(env.DB);
         const token = extractBearerToken(request);
-        await logoutSessionToken(authRepo, token);
+        const clientIp =
+          request.headers.get('CF-Connecting-IP') ||
+          request.headers.get('X-Forwarded-For') ||
+          'local-client';
+        await logoutSessionToken(authRepo, token, clientIp);
         return jsonResponse({ ok: true, loggedOut: true }, 200, corsHeaders);
       }
 
@@ -879,11 +922,133 @@ export default {
         const res = await changeOwnPassword(authRepo, authRes.data, {
           currentPassword: typeof body.currentPassword === 'string' ? body.currentPassword : '',
           newPassword: typeof body.newPassword === 'string' ? body.newPassword : '',
+          ipAddress:
+            request.headers.get('CF-Connecting-IP') ||
+            request.headers.get('X-Forwarded-For') ||
+            'local-client',
         });
         if (!res.ok) {
           return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
         }
         return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+      }
+
+      // IAM RBAC MATRIX, PROJECTS, LOGIN LOGS & AUDIT LOGS ENDPOINTS (Day 8 P0 & P1)
+      if (
+        pathname === '/api/iam/rbac-matrix' ||
+        pathname === '/api/iam/projects' ||
+        pathname === '/api/audit-logs' ||
+        pathname === '/api/iam/audit-logs' ||
+        pathname === '/api/audit-logs/export' ||
+        pathname === '/api/login-logs' ||
+        pathname === '/api/iam/login-logs'
+      ) {
+        const authRepo = new D1AuthRepository(env.DB);
+        const authRes = await authenticateSessionToken(authRepo, extractBearerToken(request));
+        if (!authRes.ok) {
+          return jsonResponse({ ok: false, error: authRes.error }, authRes.status, corsHeaders);
+        }
+        const clientIp =
+          request.headers.get('CF-Connecting-IP') ||
+          request.headers.get('X-Forwarded-For') ||
+          'local-client';
+
+        if (request.method === 'GET' && pathname === '/api/iam/rbac-matrix') {
+          const res = await getRbacMatrixForAdmin(authRepo, authRes.data);
+          if (!res.ok) {
+            return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+          }
+          return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+        }
+
+        if (request.method === 'GET' && pathname === '/api/iam/projects') {
+          const regionParam = (url.searchParams.get('regionId') || '').trim().toUpperCase() || undefined;
+          const allProjects = await authRepo.listProjects(regionParam);
+          const isSuper =
+            authRes.data.user.roleCode === 'SUPER_ADMIN' && !authRes.data.user.isDemo;
+          const allowedSet = new Set(authRes.data.user.assignedRegionIds);
+          const projects = isSuper
+            ? allProjects
+            : allProjects.filter((p) => allowedSet.has(p.regionId));
+          return jsonResponse({ ok: true, projects }, 200, corsHeaders);
+        }
+
+        if (
+          request.method === 'GET' &&
+          (pathname === '/api/audit-logs' || pathname === '/api/iam/audit-logs')
+        ) {
+          const res = await listAuditLogsForAdmin(authRepo, authRes.data, {
+            regionId: (url.searchParams.get('regionId') || '').trim() || undefined,
+            action: (url.searchParams.get('action') || '').trim() || undefined,
+            result: (url.searchParams.get('result') || '').trim() || undefined,
+            q: (url.searchParams.get('q') || '').trim() || undefined,
+            limit: Number(url.searchParams.get('limit') || '100') || 100,
+          });
+          if (!res.ok) {
+            return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+          }
+          return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+        }
+
+        if (request.method === 'POST' && pathname === '/api/audit-logs/export') {
+          if (!hasPermission(authRes.data, 'REPORT_EXPORT') || authRes.data.user.isDemo) {
+            await recordSecurityAuditEvent(authRepo, {
+              actorUserId: authRes.data.user.id,
+              actorUsername: authRes.data.user.username,
+              actorRole: authRes.data.user.roleCode,
+              regionId: authRes.data.activeRegion.id,
+              module: 'REPORT',
+              action: 'UNAUTHORIZED_ACCESS',
+              targetType: 'REPORT_EXPORT',
+              targetId: null,
+              result: 'DENIED',
+              ipAddress: clientIp,
+              detail: '無匯出報表權限之帳號嘗試匯出報表遭拒',
+            });
+            return jsonResponse(
+              { ok: false, error: '權限不足：此帳號無報表匯出權限。' },
+              403,
+              corsHeaders
+            );
+          }
+          let body: { reportType?: unknown; regionId?: unknown } = {};
+          try {
+            body = (await request.json()) as typeof body;
+          } catch {
+            // optional body
+          }
+          await recordSecurityAuditEvent(authRepo, {
+            actorUserId: authRes.data.user.id,
+            actorUsername: authRes.data.user.username,
+            actorRole: authRes.data.user.roleCode,
+            regionId: authRes.data.activeRegion.id,
+            module: 'REPORT',
+            action: 'REPORT_EXPORTED',
+            targetType: 'REPORT',
+            targetId: String(body.reportType || 'AUDIT_REPORT').slice(0, 60),
+            result: 'SUCCESS',
+            ipAddress: clientIp,
+            detail: `匯出授權區域（${authRes.data.activeRegion.name}）報表：${String(body.reportType || 'AUDIT_REPORT').slice(0, 60)}`,
+          });
+          return jsonResponse({ ok: true, recorded: true }, 200, corsHeaders);
+        }
+
+        if (
+          request.method === 'GET' &&
+          (pathname === '/api/login-logs' || pathname === '/api/iam/login-logs')
+        ) {
+          const res = await listLoginLogsForAdmin(authRepo, authRes.data, {
+            userId: (url.searchParams.get('userId') || '').trim() || undefined,
+            username: (url.searchParams.get('username') || '').trim() || undefined,
+            result: (url.searchParams.get('result') || '').trim() || undefined,
+            regionId: (url.searchParams.get('regionId') || '').trim() || undefined,
+            limit: Number(url.searchParams.get('limit') || '80') || 80,
+          });
+          if (!res.ok) {
+            return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+          }
+          return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+        }
       }
 
       // USER MANAGEMENT ENDPOINTS (/api/users, /api/users/:id, /api/users/:id/reset-password)
@@ -894,14 +1059,24 @@ export default {
           return jsonResponse({ ok: false, error: authRes.error }, authRes.status, corsHeaders);
         }
 
+        const clientIp =
+          request.headers.get('CF-Connecting-IP') ||
+          request.headers.get('X-Forwarded-For') ||
+          'local-client';
+
         // GET /api/users
         if (request.method === 'GET' && pathname === '/api/users') {
-          const res = await listUsersForAdmin(authRepo, authRes.data, {
-            regionId: (url.searchParams.get('regionId') || '').trim() || undefined,
-            roleCode: (url.searchParams.get('roleCode') || '').trim() || undefined,
-            status: (url.searchParams.get('status') || '').trim() || undefined,
-            q: (url.searchParams.get('q') || '').trim() || undefined,
-          });
+          const res = await listUsersForAdmin(
+            authRepo,
+            authRes.data,
+            {
+              regionId: (url.searchParams.get('regionId') || '').trim() || undefined,
+              roleCode: (url.searchParams.get('roleCode') || '').trim() || undefined,
+              status: (url.searchParams.get('status') || '').trim() || undefined,
+              q: (url.searchParams.get('q') || '').trim() || undefined,
+            },
+            clientIp
+          );
           if (!res.ok) {
             return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
           }
@@ -916,41 +1091,72 @@ export default {
           } catch {
             return jsonResponse({ ok: false, error: '無效的 JSON 格式。' }, 400, corsHeaders);
           }
-          const res = await createUserByAdmin(authRepo, authRes.data, {
-            username: typeof body.username === 'string' ? body.username : '',
-            password: typeof body.password === 'string' ? body.password : '',
-            displayName: typeof body.displayName === 'string' ? body.displayName : '',
-            companyName: typeof body.companyName === 'string' ? body.companyName : '',
-            contractorId: typeof body.contractorId === 'string' ? body.contractorId : null,
-            roleCode: String(body.roleCode || '') as SystemRoleCode,
-            primaryRegionId: String(body.primaryRegionId || '') as RegionCode,
-            assignedRegionIds: Array.isArray(body.assignedRegionIds)
-              ? (body.assignedRegionIds.map(String) as RegionCode[])
-              : undefined,
-            primarySiteName:
-              typeof body.primarySiteName === 'string' ? body.primarySiteName : undefined,
-          });
+          const res = await createUserByAdmin(
+            authRepo,
+            authRes.data,
+            {
+              username: typeof body.username === 'string' ? body.username : '',
+              password: typeof body.password === 'string' ? body.password : '',
+              displayName: typeof body.displayName === 'string' ? body.displayName : '',
+              companyName: typeof body.companyName === 'string' ? body.companyName : '',
+              contractorId: typeof body.contractorId === 'string' ? body.contractorId : null,
+              roleCode: String(body.roleCode || '') as SystemRoleCode,
+              primaryRegionId: String(body.primaryRegionId || '') as RegionCode,
+              assignedRegionIds: Array.isArray(body.assignedRegionIds)
+                ? (body.assignedRegionIds.map(String) as RegionCode[])
+                : undefined,
+              assignedProjectIds: Array.isArray(body.assignedProjectIds)
+                ? body.assignedProjectIds.map(String)
+                : undefined,
+              primarySiteId:
+                typeof body.primarySiteId === 'string' ? body.primarySiteId : undefined,
+              primarySiteName:
+                typeof body.primarySiteName === 'string' ? body.primarySiteName : undefined,
+            },
+            clientIp
+          );
           if (!res.ok) {
             return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
           }
           return jsonResponse({ ok: true, ...res.data }, 201, corsHeaders);
         }
 
+        // GET /api/users/:id/login-logs
+        const userLoginLogsMatch = pathname.match(/^\/api\/users\/([^/]+)\/login-logs$/);
+        if (request.method === 'GET' && userLoginLogsMatch) {
+          const targetId = decodeURIComponent(userLoginLogsMatch[1]);
+          const res = await listLoginLogsForAdmin(authRepo, authRes.data, {
+            userId: targetId,
+            limit: Number(url.searchParams.get('limit') || '50') || 50,
+          });
+          if (!res.ok) {
+            return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
+          }
+          return jsonResponse({ ok: true, ...res.data }, 200, corsHeaders);
+        }
+
         // POST /api/users/:id/reset-password
         const resetMatch = pathname.match(/^\/api\/users\/([^/]+)\/reset-password$/);
         if (request.method === 'POST' && resetMatch) {
           const targetId = decodeURIComponent(resetMatch[1]);
-          let body: { newPassword?: unknown };
+          let body: { newPassword?: unknown; mode?: unknown } = {};
           try {
             body = (await request.json()) as typeof body;
           } catch {
-            return jsonResponse({ ok: false, error: '無效的 JSON 格式。' }, 400, corsHeaders);
+            // Allow empty JSON body -> defaults to secure ONE_TIME_TOKEN mode
           }
+          const rawNewPassword =
+            body.mode === 'ONE_TIME_TOKEN'
+              ? undefined
+              : typeof body.newPassword === 'string' && body.newPassword.trim()
+                ? body.newPassword
+                : undefined;
           const res = await resetPasswordByAdmin(
             authRepo,
             authRes.data,
             targetId,
-            typeof body.newPassword === 'string' ? body.newPassword : ''
+            rawNewPassword,
+            clientIp
           );
           if (!res.ok) {
             return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
@@ -968,28 +1174,39 @@ export default {
           } catch {
             return jsonResponse({ ok: false, error: '無效的 JSON 格式。' }, 400, corsHeaders);
           }
-          const res = await updateUserByAdmin(authRepo, authRes.data, targetId, {
-            displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
-            companyName: typeof body.companyName === 'string' ? body.companyName : undefined,
-            contractorId:
-              body.contractorId === null
-                ? null
-                : typeof body.contractorId === 'string'
-                  ? body.contractorId
+          const res = await updateUserByAdmin(
+            authRepo,
+            authRes.data,
+            targetId,
+            {
+              displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+              companyName: typeof body.companyName === 'string' ? body.companyName : undefined,
+              contractorId:
+                body.contractorId === null
+                  ? null
+                  : typeof body.contractorId === 'string'
+                    ? body.contractorId
+                    : undefined,
+              roleCode: typeof body.roleCode === 'string' ? (body.roleCode as SystemRoleCode) : undefined,
+              primaryRegionId:
+                typeof body.primaryRegionId === 'string'
+                  ? (body.primaryRegionId as RegionCode)
                   : undefined,
-            roleCode: typeof body.roleCode === 'string' ? (body.roleCode as SystemRoleCode) : undefined,
-            primaryRegionId:
-              typeof body.primaryRegionId === 'string'
-                ? (body.primaryRegionId as RegionCode)
+              assignedRegionIds: Array.isArray(body.assignedRegionIds)
+                ? (body.assignedRegionIds.map(String) as RegionCode[])
                 : undefined,
-            assignedRegionIds: Array.isArray(body.assignedRegionIds)
-              ? (body.assignedRegionIds.map(String) as RegionCode[])
-              : undefined,
-            primarySiteName:
-              typeof body.primarySiteName === 'string' ? body.primarySiteName : undefined,
-            status:
-              body.status === 'ACTIVE' || body.status === 'DISABLED' ? body.status : undefined,
-          });
+              assignedProjectIds: Array.isArray(body.assignedProjectIds)
+                ? body.assignedProjectIds.map(String)
+                : undefined,
+              primarySiteId:
+                typeof body.primarySiteId === 'string' ? body.primarySiteId : undefined,
+              primarySiteName:
+                typeof body.primarySiteName === 'string' ? body.primarySiteName : undefined,
+              status:
+                body.status === 'ACTIVE' || body.status === 'DISABLED' ? body.status : undefined,
+            },
+            clientIp
+          );
           if (!res.ok) {
             return jsonResponse({ ok: false, error: res.error }, res.status, corsHeaders);
           }
@@ -1109,6 +1326,13 @@ export default {
           const authRes = await authenticateSessionToken(authRepo, rawBearer);
           if (!authRes.ok) {
             return jsonResponse({ ok: false, error: authRes.error }, authRes.status, corsHeaders);
+          }
+          if (authRes.data.user.roleCode === 'GENERAL_USER') {
+            return jsonResponse(
+              { ok: false, error: '存取遭拒：一般人員角色僅可使用 AI 法規快查與個人進場資訊。' },
+              403,
+              corsHeaders
+            );
           }
           const scopeCheck = enforceBusinessDataScope(
             authRes.data,

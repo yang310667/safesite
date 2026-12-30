@@ -68,6 +68,13 @@ export async function handleContractorWorkerRoutes(
 
   // 1. GET /api/contractors
   if (request.method === 'GET' && pathname === '/api/contractors') {
+    if (access.isGeneralUser) {
+      return jsonResp(
+        { ok: false, error: '存取遭拒：一般人員角色無法查閱承攬商管理資料。' },
+        403,
+        corsHeaders
+      );
+    }
     const page = Math.max(1, Number(url.searchParams.get('page') || '1') || 1);
     const pageSize = Math.min(50, Math.max(1, Number(url.searchParams.get('pageSize') || '20') || 20));
     const data = await repo.listContractors({
@@ -84,6 +91,13 @@ export async function handleContractorWorkerRoutes(
   // 2. GET /api/contractors/:id/workers
   const contractorWorkersMatch = pathname.match(/^\/api\/contractors\/([^/]+)\/workers$/);
   if (contractorWorkersMatch && request.method === 'GET') {
+    if (access.isGeneralUser) {
+      return jsonResp(
+        { ok: false, error: '存取遭拒：一般人員角色無法查閱承攬商人員名單。' },
+        403,
+        corsHeaders
+      );
+    }
     const contractorId = decodeURIComponent(contractorWorkersMatch[1]);
     if (access.effectiveContractorId && contractorId !== access.effectiveContractorId) {
       return jsonResp({ ok: false, error: '存取遭拒：您無權查閱其他承攬商人員名單。' }, 403, corsHeaders);
@@ -106,6 +120,13 @@ export async function handleContractorWorkerRoutes(
   // 3. GET /api/contractors/:id
   const contractorDetailMatch = pathname.match(/^\/api\/contractors\/([^/]+)$/);
   if (contractorDetailMatch && request.method === 'GET') {
+    if (access.isGeneralUser) {
+      return jsonResp(
+        { ok: false, error: '存取遭拒：一般人員角色無法查閱承攬商詳細資料。' },
+        403,
+        corsHeaders
+      );
+    }
     const contractorId = decodeURIComponent(contractorDetailMatch[1]);
     if (access.effectiveContractorId && contractorId !== access.effectiveContractorId) {
       return jsonResp({ ok: false, error: '存取遭拒：承攬商僅可檢視自身公司資料。' }, 403, corsHeaders);
@@ -186,6 +207,20 @@ export async function handleContractorWorkerRoutes(
         corsHeaders
       );
     }
+    if (
+      access.effectiveContractorId &&
+      result.detail.worker.contractorId !== access.effectiveContractorId
+    ) {
+      return jsonResp(
+        {
+          ok: false,
+          code: 'CONTRACTOR_FORBIDDEN',
+          error: '存取遭拒：承攬商僅可查核所屬公司人員之 QR Code。',
+        },
+        403,
+        corsHeaders
+      );
+    }
 
     return jsonResp(
       {
@@ -232,6 +267,15 @@ export async function handleContractorWorkerRoutes(
     ) {
       return jsonResp({ ok: false, error: '存取遭拒：您無權跨區查閱他區人員資格。' }, 403, corsHeaders);
     }
+    if (
+      access.effectiveContractorId &&
+      detail.worker.contractorId !== access.effectiveContractorId
+    ) {
+      return jsonResp({ ok: false, error: '存取遭拒：承攬商僅可查閱所屬公司人員資格。' }, 403, corsHeaders);
+    }
+    if (access.isGeneralUser) {
+      return jsonResp({ ok: false, error: '存取遭拒：一般人員無權查閱其他人員之資格檔案。' }, 403, corsHeaders);
+    }
     return jsonResp(
       {
         ok: true,
@@ -260,6 +304,15 @@ export async function handleContractorWorkerRoutes(
       ((detail.worker as { regionId?: string }).regionId || 'NORTH') !== effectiveRegionId
     ) {
       return jsonResp({ ok: false, error: '存取遭拒：您無權跨區查閱他區人員詳細資料。' }, 403, corsHeaders);
+    }
+    if (
+      access.effectiveContractorId &&
+      detail.worker.contractorId !== access.effectiveContractorId
+    ) {
+      return jsonResp({ ok: false, error: '存取遭拒：承攬商僅可查閱所屬公司人員詳細資料。' }, 403, corsHeaders);
+    }
+    if (access.isGeneralUser) {
+      return jsonResp({ ok: false, error: '存取遭拒：一般人員無權查閱其他人員之詳細資料。' }, 403, corsHeaders);
     }
     return jsonResp({ ok: true, regionId: effectiveRegionId, ...detail }, 200, corsHeaders);
   }
@@ -291,13 +344,13 @@ export async function handleContractorWorkerRoutes(
   // 9. POST /api/attendance/check-in (Protected Demo Operation)
   if (request.method === 'POST' && pathname === '/api/attendance/check-in') {
     const auth = access.writeAuth;
-    if (!auth.authorized) {
+    if (!access.canMutateAttendance || !auth.authorized) {
       return jsonResp(
         {
           ok: false,
           error:
             auth.error ||
-            '未授權：執行示範進場操作需要有效的授權憑證（Authorization: Bearer <TOKEN>）。',
+            '權限不足：僅工安管理人員、區域管理員或系統管理員可執行人員進場操作。',
         },
         writeDeniedStatus(access),
         corsHeaders
@@ -377,13 +430,13 @@ export async function handleContractorWorkerRoutes(
   // 10. POST /api/attendance/check-out (Protected Demo Operation)
   if (request.method === 'POST' && pathname === '/api/attendance/check-out') {
     const auth = access.writeAuth;
-    if (!auth.authorized) {
+    if (!access.canMutateAttendance || !auth.authorized) {
       return jsonResp(
         {
           ok: false,
           error:
             auth.error ||
-            '未授權：執行示範離場操作需要有效的授權憑證（Authorization: Bearer <TOKEN>）。',
+            '權限不足：僅工安管理人員、區域管理員或系統管理員可執行人員離場操作。',
         },
         writeDeniedStatus(access),
         corsHeaders

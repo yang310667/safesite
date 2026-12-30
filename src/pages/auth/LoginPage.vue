@@ -121,7 +121,57 @@
             :icon="loginMode === 'demo' ? 'login' : 'verified_user'"
             :label="loginMode === 'demo' ? '進入示範平台' : '登入平台'"
           />
+
+          <div v-if="loginMode === 'formal'" class="text-right q-mt-xs">
+            <q-btn
+              flat
+              dense
+              size="sm"
+              color="primary"
+              label="持有管理員一次性重設代碼？點此設定新密碼"
+              @click="resetModalOpen = true"
+            />
+          </div>
         </q-form>
+
+        <!-- One-Time Password Reset Redemption Dialog -->
+        <q-dialog v-model="resetModalOpen">
+          <q-card style="width: 440px; max-width: 95vw">
+            <q-card-section class="bg-grey-1 row items-center justify-between">
+              <div class="text-subtitle1 text-weight-bold text-grey-9">使用一次性重設代碼設定新密碼</div>
+              <q-btn flat round dense icon="close" v-close-popup />
+            </q-card-section>
+            <q-card-section class="q-gutter-sm">
+              <q-input
+                v-model="resetCodeInput"
+                outlined
+                dense
+                label="管理員提供的一次性重設代碼 *"
+                placeholder="SS-RST-..."
+              />
+              <q-input
+                v-model="resetNewPwdInput"
+                type="password"
+                outlined
+                dense
+                label="設定新密碼（至少 8 碼）*"
+              />
+              <q-banner v-if="resetModalMsg" dense rounded :class="resetModalOk ? 'bg-green-1 text-positive' : 'bg-red-1 text-negative'">
+                {{ resetModalMsg }}
+              </q-banner>
+            </q-card-section>
+            <q-card-actions align="right">
+              <q-btn flat color="grey-7" label="關閉" v-close-popup />
+              <q-btn
+                unelevated
+                color="primary"
+                label="確認設定新密碼"
+                :loading="resetSubmitting"
+                @click="submitOneTimePasswordRedeem"
+              />
+            </q-card-actions>
+          </q-card>
+        </q-dialog>
 
         <!-- Compact Security Footer -->
         <div class="row items-center justify-between text-caption text-grey-6 q-mt-md q-pt-sm ss-login-footer">
@@ -218,6 +268,39 @@ async function handleSubmit() {
     errorMsg.value = err instanceof Error ? err.message : '登入失敗，請確認帳號、密碼與區域權限。';
   } finally {
     submitting.value = false;
+  }
+}
+
+const resetModalOpen = ref(false);
+const resetCodeInput = ref('');
+const resetNewPwdInput = ref('');
+const resetSubmitting = ref(false);
+const resetModalMsg = ref<string | null>(null);
+const resetModalOk = ref(false);
+
+async function submitOneTimePasswordRedeem() {
+  resetModalMsg.value = null;
+  resetModalOk.value = false;
+  if (!resetCodeInput.value.trim() || resetNewPwdInput.value.length < 8) {
+    resetModalMsg.value = '請輸入一次性重設代碼與至少 8 碼之新密碼。';
+    return;
+  }
+  resetSubmitting.value = true;
+  try {
+    const res = await authApiService.completePasswordReset({
+      resetToken: resetCodeInput.value.trim(),
+      newPassword: resetNewPwdInput.value,
+    });
+    resetModalOk.value = true;
+    resetModalMsg.value = `帳號 ${res.username} 密碼設定完成，請使用新密碼登入。`;
+    username.value = res.username;
+    password.value = '';
+    resetCodeInput.value = '';
+    resetNewPwdInput.value = '';
+  } catch (err) {
+    resetModalMsg.value = err instanceof Error ? err.message : '重設密碼失敗，請確認代碼是否有效。';
+  } finally {
+    resetSubmitting.value = false;
   }
 }
 

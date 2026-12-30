@@ -1,6 +1,11 @@
 import type {
   AuthUserProfile,
+  IamAuditLogItem,
+  LoginLogItem,
+  PasswordResetResponse,
   PersistedAuthSession,
+  ProjectInfo,
+  RbacMatrixResponse,
   RegionCode,
   RegionInfo,
   SystemRoleCode,
@@ -54,6 +59,8 @@ export interface CreateUserInput {
   roleCode: SystemRoleCode;
   primaryRegionId: RegionCode;
   assignedRegionIds?: RegionCode[];
+  assignedProjectIds?: string[];
+  primarySiteId?: string;
   primarySiteName?: string;
 }
 
@@ -64,6 +71,8 @@ export interface UpdateUserInput {
   roleCode?: SystemRoleCode;
   primaryRegionId?: RegionCode;
   assignedRegionIds?: RegionCode[];
+  assignedProjectIds?: string[];
+  primarySiteId?: string;
   primarySiteName?: string;
   status?: 'ACTIVE' | 'DISABLED';
 }
@@ -72,6 +81,14 @@ export const authApiService = {
   async listRegions(): Promise<RegionInfo[]> {
     const res = await requestAuthJson<{ regions: RegionInfo[] }>('/api/regions');
     return res.regions ?? [];
+  },
+
+  async listProjects(token: string, regionId?: string): Promise<ProjectInfo[]> {
+    const qs = regionId && regionId !== 'ALL' ? `?regionId=${encodeURIComponent(regionId)}` : '';
+    const res = await requestAuthJson<{ projects: ProjectInfo[] }>(`/api/iam/projects${qs}`, {
+      token,
+    });
+    return res.projects ?? [];
   },
 
   async login(payload: {
@@ -126,6 +143,16 @@ export const authApiService = {
     });
   },
 
+  async completePasswordReset(payload: {
+    resetToken: string;
+    newPassword: string;
+  }): Promise<{ completed: true; username: string }> {
+    return requestAuthJson('/api/auth/complete-password-reset', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
   async listUsers(
     token: string,
     params?: { regionId?: string; roleCode?: string; status?: string; q?: string }
@@ -164,11 +191,72 @@ export const authApiService = {
     return res.user;
   },
 
-  async resetUserPassword(token: string, userId: string, newPassword: string): Promise<void> {
-    await requestAuthJson(`/api/users/${encodeURIComponent(userId)}/reset-password`, {
+  async resetUserPassword(
+    token: string,
+    userId: string,
+    options?: string | { mode?: 'ONE_TIME_TOKEN' | 'DIRECT_TEMP_PASSWORD'; newPassword?: string }
+  ): Promise<PasswordResetResponse> {
+    const body =
+      typeof options === 'string'
+        ? { newPassword: options }
+        : options ?? { mode: 'ONE_TIME_TOKEN' };
+    return requestAuthJson<PasswordResetResponse>(
+      `/api/users/${encodeURIComponent(userId)}/reset-password`,
+      {
+        method: 'POST',
+        token,
+        body,
+      }
+    );
+  },
+
+  async listUserLoginLogs(
+    token: string,
+    userId: string,
+    limit = 50
+  ): Promise<{ logs: LoginLogItem[]; total: number }> {
+    return requestAuthJson(
+      `/api/users/${encodeURIComponent(userId)}/login-logs?limit=${limit}`,
+      { token }
+    );
+  },
+
+  async getRbacMatrix(token: string): Promise<RbacMatrixResponse> {
+    return requestAuthJson<RbacMatrixResponse>('/api/iam/rbac-matrix', { token });
+  },
+
+  async listAuditLogs(
+    token: string,
+    params?: { regionId?: string; action?: string; result?: string; q?: string; limit?: number }
+  ): Promise<{ logs: IamAuditLogItem[]; total: number }> {
+    const qs = new URLSearchParams();
+    if (params?.regionId && params.regionId !== 'ALL') qs.set('regionId', params.regionId);
+    if (params?.action && params.action !== 'ALL') qs.set('action', params.action);
+    if (params?.result && params.result !== 'ALL') qs.set('result', params.result);
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestAuthJson(`/api/audit-logs${suffix}`, { token });
+  },
+
+  async listLoginLogs(
+    token: string,
+    params?: { regionId?: string; result?: string; username?: string; limit?: number }
+  ): Promise<{ logs: LoginLogItem[]; total: number }> {
+    const qs = new URLSearchParams();
+    if (params?.regionId && params.regionId !== 'ALL') qs.set('regionId', params.regionId);
+    if (params?.result && params.result !== 'ALL') qs.set('result', params.result);
+    if (params?.username?.trim()) qs.set('username', params.username.trim());
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestAuthJson(`/api/login-logs${suffix}`, { token });
+  },
+
+  async recordReportExport(token: string, reportType: string): Promise<void> {
+    await requestAuthJson('/api/audit-logs/export', {
       method: 'POST',
       token,
-      body: { newPassword },
+      body: { reportType },
     });
   },
 };

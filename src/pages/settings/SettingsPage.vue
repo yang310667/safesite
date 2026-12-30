@@ -31,6 +31,18 @@
           label="帳號管理"
           icon="manage_accounts"
         />
+        <q-tab
+          v-if="auth.canManageAccounts"
+          name="rbac"
+          label="角色權限"
+          icon="admin_panel_settings"
+        />
+        <q-tab
+          v-if="auth.canViewAuditLogs"
+          name="iam_audit"
+          label="操作稽核"
+          icon="policy"
+        />
         <q-tab name="profile" label="個人資料" icon="badge" />
         <q-tab name="password" label="修改密碼" icon="password" />
         <q-tab
@@ -46,9 +58,9 @@
           icon="checklist"
         />
         <q-tab
-          v-if="auth.canManageSettings"
+          v-if="auth.canManageSettings && !auth.canViewAuditLogs"
           name="audit"
-          :label="`系統操作稽核紀錄 (${store.auditLogs.length})`"
+          :label="`本機示範操作紀錄 (${store.auditLogs.length})`"
           icon="history"
         />
       </q-tabs>
@@ -56,6 +68,12 @@
 
     <!-- Account Management (Admin Only, Verified on Backend) -->
     <AccountManagementTab v-if="tab === 'accounts' && auth.canManageAccounts" />
+
+    <!-- RBAC Role & Three-Tier Safety Mapping Matrix -->
+    <RbacMatrixTab v-else-if="tab === 'rbac' && auth.canManageAccounts" />
+
+    <!-- Backend D1 Security Audit & Login Logs (P1) -->
+    <AuditLogsTab v-else-if="tab === 'iam_audit' && auth.canViewAuditLogs" />
 
     <!-- Personal Profile -->
     <div v-else-if="tab === 'profile'" class="ss-card q-pa-md">
@@ -274,12 +292,14 @@ import { PERMIT_WORK_TYPE_META, ROLE_LABELS } from '@/constants/safety';
 import { formatDateTime } from '@/utils/date';
 import PageHeader from '@/components/common/PageHeader.vue';
 import AccountManagementTab from '@/components/settings/AccountManagementTab.vue';
+import RbacMatrixTab from '@/components/settings/RbacMatrixTab.vue';
+import AuditLogsTab from '@/components/settings/AuditLogsTab.vue';
 
 const $q = useQuasar();
 const auth = useAuthStore();
 const store = usePlatformStore();
 
-const tab = ref<'accounts' | 'profile' | 'password' | 'rules' | 'checklists' | 'audit'>(
+const tab = ref<'accounts' | 'rbac' | 'iam_audit' | 'profile' | 'password' | 'rules' | 'checklists' | 'audit'>(
   auth.canManageAccounts ? 'accounts' : 'profile'
 );
 const selectedWorkType = ref<PermitWorkType>('HOT_WORK');
