@@ -771,3 +771,57 @@ export function enforceBusinessDataScope(
 
   return { ok: true, effectiveRegionId, effectiveContractorId };
 }
+
+export async function switchSessionRegion(
+  store: AuthDataStore,
+  ctx: AuthenticatedContext,
+  targetRegionId: string
+): Promise<
+  ServiceResult<{
+    user: UserPublicDto;
+    authorizedRegions: RegionRecord[];
+    activeRegion: RegionRecord;
+    permissions: string[];
+    expiresAt: string;
+  }>
+> {
+  const reqRegion = targetRegionId.trim().toUpperCase() as RegionCode;
+  if (!VALID_REGIONS.has(reqRegion)) {
+    return { ok: false, status: 400, error: `無效的目標區域代碼：${targetRegionId}` };
+  }
+  const targetRegion = ctx.authorizedRegions.find((r) => r.id === reqRegion);
+  if (!targetRegion) {
+    return {
+      ok: false,
+      status: 403,
+      error: `權限不足：您的帳號未授權切換至「${REGION_NAMES[reqRegion] || reqRegion}」。`,
+    };
+  }
+  const nowIso = new Date().toISOString();
+  if (store.updateSessionActiveRegion) {
+    await store.updateSessionActiveRegion(ctx.session.tokenHash, targetRegion.id, nowIso);
+  }
+  await store.writeAuditLog({
+    id: randomId('AUD'),
+    actorUserId: ctx.user.id,
+    actorUsername: ctx.user.username,
+    actorRole: ctx.user.roleCode,
+    regionId: targetRegion.id,
+    action: 'AUTH_SWITCH_REGION',
+    targetType: 'SESSION',
+    targetId: ctx.session.id,
+    detail: `切換工作區域至 ${targetRegion.name} (${targetRegion.siteName})`,
+    createdAt: nowIso,
+  });
+  return {
+    ok: true,
+    status: 200,
+    data: {
+      user: ctx.user,
+      authorizedRegions: ctx.authorizedRegions,
+      activeRegion: targetRegion,
+      permissions: ctx.permissions,
+      expiresAt: ctx.session.expiresAt,
+    },
+  };
+}

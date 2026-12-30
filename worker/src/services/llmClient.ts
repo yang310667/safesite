@@ -5,6 +5,7 @@ import type {
   TokenUsageInfo,
   WorkerEnv,
 } from '../types';
+import type { Day7IntentAnalysis } from './intentAnalyzer';
 import { REGULATION_SYSTEM_PROMPT } from '../constants';
 
 export interface LlmSynthesisResult {
@@ -27,8 +28,23 @@ const ZERO_TOKENS: TokenUsageInfo = {
 export function buildUserContextPayload(
   userQuery: string,
   cards: KeyRequirementCard[],
-  citations: RegulationCitation[]
+  citations: RegulationCitation[],
+  intentAnalysis?: Day7IntentAnalysis
 ): string {
+  const intentBlock = intentAnalysis
+    ? [
+        '<INTENT_ANALYSIS>',
+        `- 作業類型：${intentAnalysis.workType}`,
+        `- 查詢主題：${intentAnalysis.topic}`,
+        `- 查詢對象／部件：${intentAnalysis.targetObject ?? '一般主題'}`,
+        `- 查詢目的：${intentAnalysis.queryPurpose}`,
+        `- 數值需求：${intentAnalysis.numericRequirement.required ? `需要數值（維度：${intentAnalysis.numericRequirement.dimensionLabel ?? '一般'}，預期單位：${intentAnalysis.numericRequirement.expectedUnits.join('／') || '視條文'}）` : '否'}`,
+        `- 適用條件線索：${intentAnalysis.applicableConditions.join('、') || '無特定限定'}`,
+        '</INTENT_ANALYSIS>',
+        '',
+      ].join('\n')
+    : '';
+
   const reqText = cards
     .map(
       (c, i) =>
@@ -46,7 +62,7 @@ export function buildUserContextPayload(
     .map(
       (a, i) =>
         `[官方現行條文 ${i + 1}] articleId=${a.articleId} | ${a.regulationName} (${a.pcode}) ${a.articleNo} [${a.effectiveStatus}]\n` +
-        `章節：${a.chapter}\n原文：${a.fullText.slice(0, 1200)}`
+        `章節：${a.chapter}\n原文：${a.fullText.slice(0, 1400)}`
     )
     .join('\n\n');
 
@@ -55,13 +71,14 @@ export function buildUserContextPayload(
     userQuery,
     '</USER_QUESTION>',
     '',
+    intentBlock,
     '<OFFICIAL_DATA>',
     reqText || '（無已驗證結構化數值卡片）',
     '',
     artText || '（無檢索條文）',
     '</OFFICIAL_DATA>',
     '',
-    '請嚴格僅依據 <OFFICIAL_DATA> 中的內容回答 <USER_QUESTION>，勿使用自身記憶新增未列出的條號或數值。',
+    '請嚴格依據 <INTENT_ANALYSIS> 與 <OFFICIAL_DATA> 直接回答 <USER_QUESTION>。第一句優先直接回答使用者詢問的部件與數值（勿先大篇幅背景介紹）；若 <OFFICIAL_DATA> 無該部件或數值之直接規定，必須明確說明未找到直接規定並禁止推測數值。',
   ].join('\n');
 }
 
@@ -115,7 +132,8 @@ export async function synthesizeWithLlm(
   userQuery: string,
   cards: KeyRequirementCard[],
   citations: RegulationCitation[],
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  intentAnalysis?: Day7IntentAnalysis
 ): Promise<LlmSynthesisResult> {
   const apiKey = env.LLM_API_KEY?.trim();
   if (!apiKey) {
@@ -134,7 +152,7 @@ export async function synthesizeWithLlm(
   const model = env.LLM_MODEL || (provider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash');
   const timeoutMs = Number(env.LLM_TIMEOUT_MS || '15000');
   const maxTokens = Number(env.LLM_MAX_TOKENS || '1050');
-  const userContent = buildUserContextPayload(userQuery, cards, citations);
+  const userContent = buildUserContextPayload(userQuery, cards, citations, intentAnalysis);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

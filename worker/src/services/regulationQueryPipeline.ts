@@ -17,7 +17,16 @@ import type { RegulationDataStore } from '../repositories/regulationRepository';
 import { STANDARD_DISCLAIMER } from '../constants';
 import { anonymizeQueryForLog, detectPromptInjection, sanitizeUserQuery } from '../security';
 import { buildVerifiedRequirementCards, verifyLlmOutput } from './answerVerifier';
+import { analyzeDay7Intent, type Day7IntentAnalysis } from './intentAnalyzer';
 import { synthesizeWithLlm } from './llmClient';
+import {
+  buildNoDirectRuleAnswer,
+  computeArticleIntentAdjustment,
+  computeRequirementIntentAdjustment,
+  evaluateDirectMatchCoverage,
+  needsSecondPassRetrieval,
+  pruneIrrelevantRankedArticles,
+} from './ragPrecisionEngine';
 import { buildVerifiedHighlights } from './semanticHighlighter';
 import {
   computeDynamicReformStatus,
@@ -58,6 +67,7 @@ export interface QueryIntent {
   isMultiLawQuery: boolean;
   isFallProtectionSubstitutionScenario: boolean;
   ambiguousCategory: 'SCAFFOLD_GENERIC' | 'GUARDRAIL_GENERIC' | 'LADDER_GENERIC' | 'HEIGHT_GENERIC' | null;
+  day7Intent: Day7IntentAnalysis;
 }
 
 interface SourcePrioritization {
@@ -76,9 +86,9 @@ const REGULATION_NAME_HINTS: Array<{ pcode: string; patterns: string[] }> = [
 ];
 
 const SPECIFIC_SCAFFOLD_TERMS = [
-  '寬', '工作臺', '工作台', '踏板', '縫隙', '間隙', '間距', '護欄', '壁連座', '連接', '繫牆',
+  '寬', '工作臺', '工作台', '踏板', '縫隙', '間隙', '間距', '間隔', '護欄', '壁連座', '連接', '繫牆',
   '拉牆', '技師', '設計', '簽章', '7公尺', '七公尺', '組配', '拆除', '拆卸', '懸吊', '立柱',
-  '單管', '框式', '施工構臺', '構臺', '板料',
+  '單管', '框式', '施工構臺', '構臺', '板料', '上下設備', '步行', '距離',
 ];
 
 const SPECIFIC_GUARDRAIL_TERMS = [
@@ -102,9 +112,14 @@ const SPECIFIC_SAFETY_TERMS = [
   '施工架', '施工構臺', '構臺', '鷹架', '工作臺', '工作台', '踏板', '板料', '縫隙', '間隙',
   '壁連座', '繫牆', '單管', '框式', '組配', '拆卸', '簽章', '立柱', '懸吊式施工架',
   '護欄', '上欄杆', '中欄杆', '腳趾板', '踢腳板', '荷重', '開口', '護蓋', '柵條', '黃色',
-  '堆放', '物料', '鋼管', '金屬網',
+  '堆放', '物料', '鋼管', '金屬網', '杆柱', '洞口', '柵狀',
   '高處作業', '高處', '墜落', '安全帶', '全身背負式', '安全網', '攔截高度', '安全母索',
-  '錨錠', '屋頂', '易踏穿', '防墜', '樓板', '邊緣', '平台',
+  '水平安全母索', '垂直安全母索', '母索', '生命線', '錨錠', '錨錠點', '支柱', '屋頂', '易踏穿', '防墜', '樓板', '邊緣', '平台',
+  '吊掛', '吊運', '起重機', '起重機具', '吊車', '天車', '塔吊', '吊鉤', '吊具', '鉤環', '防滑舌片',
+  '過捲', '過捲預防裝置', '吊鏈', '鋼索', '纖維索', '吊帶', '吊耳', '捲揚機', '安全係數', '素線截斷',
+  '局限空間', '密閉空間', '缺氧', '氧氣', '通風換氣', '進入許可', '入槽', '槽桶', '測定儀器', '連續確認', '緊急救援',
+  '臨時用電', '臨時電', '漏電斷路器', 'ELCB', '感電', '交流電焊機', '電焊機', '電焊', '自動電擊防止裝置',
+  '高壓電路', '特高壓', '活線', '接近界限', '配電盤', '分電箱', '檢電', '停電', '攜帶型電燈', '絕緣用防護裝備',
   '上下設備', '高差', '移動梯', '合梯', '固定梯', '踏條', '護籠', '梯腳', '夾角', '頂板',
   '梯子', '梯具', '通道', '施工通道', '跨橋', '工作用階梯', '階梯', '樓梯', '扶手', '傾斜',
   '承攬', '承攬人', '承攬商', '再承攬', '原事業單位', '共同作業', '協議組織', '工作場所負責人',
@@ -117,7 +132,7 @@ const SPECIFIC_SAFETY_TERMS = [
   '危險作業', '作業前通報', '作業環境監測', '矽甲烷', '四氫化矽', '熱媒油', 'LOTO', '附表',
 ];
 
-const MEASURE_TERMS = ['寬度', '高度', '間距', '連接', '設計', '強度', '角度', '斜度', '淨距', '直徑', '前方', '板長', '時數'];
+const MEASURE_TERMS = ['寬度', '高度', '間距', '間隔', '連接', '設計', '強度', '角度', '斜度', '淨距', '直徑', '前方', '板長', '時數', '厚度', '壁厚', '距離', '伏特', '毫安培', '濃度', '保存', '年限', '安全係數'];
 
 const DOMAIN_TERMS = [...SPECIFIC_SAFETY_TERMS, ...MEASURE_TERMS];
 
@@ -148,6 +163,7 @@ function chineseNumberToArabic(cn: string): string | null {
  * Layer 1: Query Intent Classification (6 intent types) + Semantic Alias Expansion
  */
 export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRecord[]): QueryIntent {
+  const day7Intent = analyzeDay7Intent(rawQuery);
   let expandedQuery = rawQuery;
   const appliedAliases: Array<{ from: string; to: string }> = [];
 
@@ -157,6 +173,14 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
       if (!expandedQuery.includes(alias.official_term)) {
         expandedQuery += ` ${alias.official_term}`;
       }
+    }
+  }
+  for (const syn of day7Intent.expandedSynonyms) {
+    if (!appliedAliases.some((a) => a.from === syn.from && a.to === syn.to)) {
+      appliedAliases.push(syn);
+    }
+    if (!expandedQuery.includes(syn.to)) {
+      expandedQuery += ` ${syn.to}`;
     }
   }
 
@@ -253,6 +277,10 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
   // Detect Topic
   let detectedTopic = 'GENERAL';
   if (isFallProtectionSubstitutionScenario) detectedTopic = '高處作業與墜落防護';
+  else if (/安全母索|母索|生命線|錨錠點/.test(expandedQuery)) detectedTopic = '高處作業與墜落防護';
+  else if (/吊掛|吊運|起重機|吊鉤|防滑舌片|過捲|吊鏈|鋼索.*截斷|纖維索|捲揚機/.test(expandedQuery)) detectedTopic = '吊掛作業';
+  else if (/局限空間|缺氧|氧氣.*濃度|通風換氣|進入許可|槽桶/.test(expandedQuery)) detectedTopic = '局限空間';
+  else if (/臨時用電|漏電斷路器|感電|交流電焊機|自動電擊防止|高壓電路|特高壓|活線|檢電/.test(expandedQuery)) detectedTopic = '臨時用電';
   else if (/教育訓練|回訓|在職訓練|一般安全衛生教育/.test(expandedQuery)) detectedTopic = '一般職安管理';
   else if (/安全衛生管理人員|管理辦法|自動檢查|管理計畫|安全衛生委員會/.test(expandedQuery)) detectedTopic = '一般職安管理';
   else if (/危害告知|事前告知/.test(expandedQuery) && !/共同作業|協議組織|管理責任/.test(expandedQuery)) detectedTopic = '危害告知';
@@ -358,6 +386,7 @@ export function analyzeQueryIntent(rawQuery: string, aliases: RegulationAliasRec
     isMultiLawQuery,
     isFallProtectionSubstitutionScenario,
     ambiguousCategory,
+    day7Intent,
   };
 }
 
@@ -412,6 +441,21 @@ function selectPrioritizedSources(intent: QueryIntent): SourcePrioritization {
       return {
         prioritizedPcodes: ['N0060009', 'N0060014', 'N0060001', 'N0060002', 'N0060027', 'N0060010'],
         preferredChapterHints: ['通路', '工作場所', '防止墜落'],
+      };
+    case '吊掛作業':
+      return {
+        prioritizedPcodes: ['N0060009', 'N0060014', 'N0060027', 'N0060001', 'N0060002', 'N0060010'],
+        preferredChapterHints: ['起重升降機具', '物料搬運', '鋼構'],
+      };
+    case '局限空間':
+      return {
+        prioritizedPcodes: ['N0060009', 'N0060001', 'N0060014', 'N0060027', 'N0060002', 'N0060010'],
+        preferredChapterHints: ['工作場所', '局限空間', '缺氧'],
+      };
+    case '臨時用電':
+      return {
+        prioritizedPcodes: ['N0060009', 'N0060014', 'N0060001', 'N0060027', 'N0060002', 'N0060010'],
+        preferredChapterHints: ['電氣', '感電'],
       };
     case '承攬管理':
     case '危害告知':
@@ -516,10 +560,16 @@ function scoreRequirementForQueryText(req: SafetyRequirementRecord, queryText: s
   if (/工作[臺台].*(?:寬|最小)|多寬/.test(queryText) && req.id === 'REQ-SCAFFOLD-WIDTH') score += 34;
   if (/立柱頂點|低於.*立柱/.test(queryText) && req.id === 'REQ-SCAFFOLD-POST-TOP') score += 35;
   if (/組配|拆卸/.test(queryText) && req.id === 'REQ-SCAFFOLD-ASSEMBLY-PLANK') score += 34;
-  if (/框式|單管/.test(queryText) && /壁連座|間距|連接/.test(queryText) && req.id === 'REQ-SCAFFOLD-TIE-FRAME') {
+  if (/框式|單管/.test(queryText) && /壁連座|繫牆|連接|構造物/.test(queryText) && req.id === 'REQ-SCAFFOLD-TIE-FRAME') {
     score += 36;
   } else if (/壁連座|連接.*間距|繫牆/.test(queryText) && (req.id === 'REQ-SCAFFOLD-TIE-FRAME' || req.id === 'REQ-SCAFFOLD-TIE-GENERAL-V')) {
     score += 26;
+  }
+  if (/單管/.test(queryText) && /立柱/.test(queryText) && req.id === 'REQ-SCAFFOLD-SINGLE-POST-SPACING') {
+    score += 48;
+  }
+  if (/上下設備|步行.*距離/.test(queryText) && /施工架/.test(queryText) && req.id === 'REQ-SCAFFOLD-ACCESS-WALK') {
+    score += 48;
   }
   if (/技師|簽章|設計|施工構臺/.test(queryText) && req.id === 'REQ-SCAFFOLD-DESIGN-7M') score += 28;
   if (/護欄.*(?:規格|限制|規定)/.test(queryText) && req.topic === '護欄與開口防護' && req.equipment_type.includes('護欄')) score += 16;
@@ -529,7 +579,22 @@ function scoreRequirementForQueryText(req: SafetyRequirementRecord, queryText: s
   if (/護欄.*(?:強度|荷重|公斤)/.test(queryText) && req.id === 'REQ-GUARDRAIL-STRENGTH') score += 32;
   if (/護欄.*(?:堆放|堆料|前方|梯)/.test(queryText) && req.id === 'REQ-GUARDRAIL-CLEARANCE') score += 34;
   if (/安全網/.test(queryText) && req.id === 'REQ-SAFETY-NET-HEIGHT') score += 32;
-  if (/安全母索|錨錠/.test(queryText) && req.id === 'REQ-LIFELINE-STRENGTH') score += 32;
+  if (/安全母索|錨錠/.test(queryText)) {
+    const dim = u.day7Intent.numericRequirement.dimension;
+    if (dim === 'spacing' && req.id === 'REQ-LIFELINE-ANCHOR-SPACING') {
+      score += 56;
+    } else if (dim === 'count') {
+      if (u.day7Intent.applicableConditions.includes('垂直設置') && req.id === 'REQ-LIFELINE-VERTICAL-USERS') {
+        score += 56;
+      } else if (req.id === 'REQ-LIFELINE-PER-SPAN-HARNESS') {
+        score += 56;
+      }
+    } else if (dim === 'strength' && req.id === 'REQ-LIFELINE-STRENGTH') {
+      score += 42;
+    } else if (dim === null && req.id === 'REQ-LIFELINE-STRENGTH') {
+      score += 20;
+    }
+  }
   if (/屋頂|易踏穿/.test(queryText) && req.id === 'REQ-ROOF-FRAGILE-PLANK') score += 28;
   if (/合梯/.test(queryText) && req.id === 'REQ-STEPLADDER-ANGLE') score += 32;
   if (/移動梯/.test(queryText) && req.id === 'REQ-MOBILE-LADDER-WIDTH') score += 32;
@@ -541,6 +606,9 @@ function scoreRequirementForQueryText(req: SafetyRequirementRecord, queryText: s
   if (u.detectedTopic !== 'GENERAL' && req.topic === u.detectedTopic) {
     score += 5;
   }
+
+  // Day 7 Intent-Aware Co-occurrence & Dimension Reranking
+  score += computeRequirementIntentAdjustment(req, u.day7Intent);
 
   return score;
 }
@@ -619,6 +687,9 @@ function scoreArticleRelevance(
   if (/施工構臺/.test(intent.expandedQuery) && (art.id === 'N0060014-40' || art.id === 'N0060014-45')) score += 30;
   if (/鋼管/.test(intent.expandedQuery) && /護欄/.test(intent.expandedQuery) && art.id === 'N0060014-20') score += 30;
   if (/狹小空間/.test(intent.expandedQuery) && /踏板|木板|板長/.test(intent.expandedQuery) && art.id === 'N0060014-48') score += 30;
+
+  // Day 7 Intent-Aware Co-occurrence, Numeric-Unit Boost & Cross-Topic Noise Suppression
+  score += computeArticleIntentAdjustment(art, intent.day7Intent);
 
   return score;
 }
@@ -1021,6 +1092,18 @@ export async function executeRegulationQuery(
     equipmentName: intent.equipmentName,
     prioritizedPcodes: sources.prioritizedPcodes,
     expandedRetrieval: false,
+    secondPassReformulated: false,
+  };
+  const intentAnalysisDto = {
+    workType: intent.day7Intent.workType,
+    topic: intent.day7Intent.topic,
+    targetObject: intent.day7Intent.targetObject,
+    queryPurpose: intent.day7Intent.queryPurpose,
+    numericRequired: intent.day7Intent.numericRequirement.required,
+    numericDimension: intent.day7Intent.numericRequirement.dimensionLabel,
+    expectedUnits: intent.day7Intent.numericRequirement.expectedUnits,
+    applicableConditions: intent.day7Intent.applicableConditions,
+    expandedSynonyms: intent.day7Intent.expandedSynonyms.slice(0, 8),
   };
 
   if (intent.ambiguousCategory) {
@@ -1409,9 +1492,60 @@ export async function executeRegulationQuery(
         }
       }
     }
+
+    // Day 7 Pass-2 Reformulated Retrieval: when Pass 1 fails to cover targetObject + queryPurpose,
+    // reformulate search terms using official legal synonyms & component terms.
+    if (
+      intent.day7Intent.reformulatedTerms.length > 0 &&
+      needsSecondPassRetrieval(Array.from(candidateArticleMap.values()), intent.day7Intent)
+    ) {
+      ragLayersMeta.secondPassReformulated = true;
+      const pass2 = await store.searchArticles(
+        intent.day7Intent.reformulatedTerms,
+        undefined,
+        undefined,
+        25
+      );
+      for (const art of pass2) {
+        if (isArticleCurrentlyActive(art, todayIso) && !candidateArticleMap.has(art.id)) {
+          candidateArticleMap.set(art.id, art);
+        }
+      }
+    }
   }
 
-  // 3d. Rank ONLY active articles (non-active articles excluded from legal basis!)
+  // Ensure governing articles for known statutory gap / multi-clause references are present when topic matches
+  if (intent.day7Intent.topic === '局限空間' && intent.day7Intent.numericRequirement.dimension === 'concentration') {
+    for (const id of ['N0060009-29-4', 'N0060009-29-7']) {
+      if (!candidateArticleMap.has(id)) {
+        const art = await store.getArticleById(id);
+        if (art && isArticleCurrentlyActive(art, todayIso)) {
+          candidateArticleMap.set(art.id, art);
+          pinnedArticleIds.add(art.id);
+        }
+      }
+    }
+  }
+  if (intent.day7Intent.topic === '局限空間' && intent.day7Intent.numericRequirement.dimension === 'retention') {
+    for (const id of ['N0060009-29-5', 'N0060009-29-6']) {
+      if (!candidateArticleMap.has(id)) {
+        const art = await store.getArticleById(id);
+        if (art && isArticleCurrentlyActive(art, todayIso)) {
+          candidateArticleMap.set(art.id, art);
+          pinnedArticleIds.add(art.id);
+        }
+      }
+    }
+  }
+  if (intent.day7Intent.topic === '安全母索及墜落防護') {
+    const art23 = await store.getArticleById('N0060014-23');
+    if (art23 && isArticleCurrentlyActive(art23, todayIso)) {
+      candidateArticleMap.set(art23.id, art23);
+      pinnedArticleIds.add(art23.id);
+    }
+  }
+
+  // 3d. Rank ONLY active articles & prune irrelevant cross-topic tail citations
   const rankedCandidates = Array.from(candidateArticleMap.values())
     .filter((art) => isArticleCurrentlyActive(art, todayIso))
     .map((art) => ({
@@ -1431,7 +1565,7 @@ export async function executeRegulationQuery(
       intent.explicitPcodes.length >= 2 ? intent.explicitPcodes : sources.prioritizedPcodes.slice(0, 2);
     for (const pc of targetPcodes) {
       const bestForLaw = rankedCandidates.find(
-        (c) => c.art.pcode === pc && !selectedIds.has(c.art.id)
+        (c) => c.art.pcode === pc && !selectedIds.has(c.art.id) && c.score > 20
       );
       if (bestForLaw && selectedArticles.length < maxSelected) {
         selectedArticles.push(bestForLaw.art);
@@ -1440,11 +1574,17 @@ export async function executeRegulationQuery(
     }
   }
 
-  for (const item of rankedCandidates) {
+  const pruned = pruneIrrelevantRankedArticles(
+    rankedCandidates,
+    intent.day7Intent,
+    pinnedArticleIds,
+    maxSelected
+  );
+  for (const art of pruned) {
     if (selectedArticles.length >= maxSelected) break;
-    if (!selectedIds.has(item.art.id)) {
-      selectedArticles.push(item.art);
-      selectedIds.add(item.art.id);
+    if (!selectedIds.has(art.id)) {
+      selectedArticles.push(art);
+      selectedIds.add(art.id);
     }
   }
 
@@ -1524,18 +1664,75 @@ export async function executeRegulationQuery(
     );
   }
 
-  // LAYER 4: LLM Synthesis + Strengthened Completeness Verification + Semantic Highlights
+  // LAYER 4: Direct-Match Coverage Guard (Anti-Hallucination for Missing Statutory Values)
+  const directMatch = evaluateDirectMatchCoverage(intent.day7Intent, keyRequirements, activeCitations);
+  if (directMatch.status === 'NO_DIRECT_RULE' && directMatch.guidance) {
+    const honestAnswer = buildNoDirectRuleAnswer(directMatch.guidance, activeCitations);
+    const honestHighlights = buildVerifiedHighlights({
+      citations,
+      keyRequirements: [],
+      semanticTerms: [
+        ...intent.appliedAliases.map((a) => ({
+          term: a.to,
+          reason: `查詢「${a.from}」對應正式法規用語「${a.to}」`,
+        })),
+        ...intent.keywords.map((kw) => ({
+          term: kw,
+          reason: `與本次查詢相關之工安關鍵詞「${kw}」`,
+        })),
+      ],
+    });
+
+    return finalize(
+      {
+        status: 'answered',
+        answer: honestAnswer,
+        answerMode: 'RULE_BASED_VERIFIED',
+        llmStatus: 'SKIPPED',
+        keyRequirements: [],
+        applicableConditions: [
+          directMatch.guidance.relatedRegulationNote,
+          directMatch.guidance.ownerSpecNote,
+        ],
+        exceptions: [],
+        safetyNotes: [
+          directMatch.guidance.generalSafetyAdvice,
+          directMatch.guidance.clarificationPrompt,
+        ],
+        citations,
+        crossLawChecks,
+        comparisonDiff: null,
+        highlights: honestHighlights,
+        clarificationOptions: [],
+        verificationStatus: 'PARTIAL_MANUAL_CHECK',
+        verificationNotes: [
+          `【無直接明文規範保護】${directMatch.reason}`,
+          '為防止 AI 憑記憶推測法規數值，本題由防幻覺檢核引擎直接回覆並區分相關法規、業主規範與一般安全建議。',
+        ],
+        ragLayers: ragLayersMeta,
+        intentAnalysis: intentAnalysisDto,
+        directMatchStatus: 'NO_DIRECT_RULE',
+        noDirectRuleGuidance: directMatch.guidance,
+      },
+      intent.detectedTopic,
+      true
+    );
+  }
+
+  // LAYER 4b: LLM Synthesis + Strengthened Completeness Verification + Semantic Highlights
   const llmResult = await synthesizeWithLlm(
     env,
     sanitized.value,
     keyRequirements,
     activeCitations,
-    fetchImpl
+    fetchImpl,
+    intent.day7Intent
   );
 
   const verification = verifyLlmOutput(llmResult.summaryAnswer, keyRequirements, citations, {
     intentType: intent.intentType,
     userQuery: sanitized.value,
+    day7Intent: intent.day7Intent,
   });
 
   const applicableConditions = Array.from(
@@ -1654,6 +1851,9 @@ export async function executeRegulationQuery(
       ],
       tokenUsage: llmResult.tokenUsage,
       ragLayers: ragLayersMeta,
+      intentAnalysis: intentAnalysisDto,
+      directMatchStatus: directMatch.status,
+      noDirectRuleGuidance: null,
     },
     intent.detectedTopic,
     true

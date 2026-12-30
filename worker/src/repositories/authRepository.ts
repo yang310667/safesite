@@ -149,6 +149,11 @@ export interface AuthDataStore {
   touchLastLogin(userId: string, loginAt: string): Promise<void>;
   createSession(session: SessionRecord): Promise<void>;
   findSessionByTokenHash(tokenHash: string): Promise<SessionRecord | null>;
+  updateSessionActiveRegion?(
+    tokenHash: string,
+    activeRegionId: RegionCode,
+    lastSeenAt: string
+  ): Promise<void>;
   revokeSessionByTokenHash(tokenHash: string, revokedAt: string): Promise<void>;
   revokeAllUserSessions(userId: string, revokedAt: string, exceptTokenHash?: string): Promise<void>;
   writeAuditLog(entry: AuthAuditLogRecord): Promise<void>;
@@ -562,6 +567,19 @@ export class D1AuthRepository implements AuthDataStore {
       .bind(tokenHash)
       .first<RawSessionRow>();
     return row ? mapSession(row) : null;
+  }
+
+  async updateSessionActiveRegion(
+    tokenHash: string,
+    activeRegionId: RegionCode,
+    lastSeenAt: string
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        'UPDATE sessions SET active_region_id = ?1, last_seen_at = ?2 WHERE token_hash = ?3 AND revoked_at IS NULL'
+      )
+      .bind(activeRegionId, lastSeenAt, tokenHash)
+      .run();
   }
 
   async revokeSessionByTokenHash(tokenHash: string, revokedAt: string): Promise<void> {

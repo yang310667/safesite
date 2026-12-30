@@ -1,9 +1,9 @@
 import type { WorkerEnv } from '../types';
 import { checkRateLimit } from '../security';
-import { verifyPhotoAuth } from './photoSecurity';
+import { resolveRegionalAccess, writeDeniedStatus } from './regionalScope';
 import {
   D1ContractorWorkerRepository,
-  VALID_ZONES,
+  getZonesForRegion,
 } from '../repositories/contractorWorkerRepository';
 
 function jsonResp(
@@ -52,6 +52,19 @@ export async function handleContractorWorkerRoutes(
   if (!isTarget) return null;
 
   const repo = new D1ContractorWorkerRepository(env.DB);
+  const accessRes = await resolveRegionalAccess(
+    request,
+    env,
+    url.searchParams.get('regionId')?.trim() || undefined,
+    url.searchParams.get('contractorId')?.trim() || undefined
+  );
+  if (!accessRes.ok) {
+    return jsonResp({ ok: false, error: accessRes.error }, accessRes.status, corsHeaders);
+  }
+  const access = accessRes.access;
+  const effectiveRegionId = access.effectiveRegionId;
+  const enforceRegionIsolation = Boolean(access.authCtx);
+  const regionZones = getZonesForRegion(effectiveRegionId);
 
   // 1. GET /api/contractors
   if (request.method === 'GET' && pathname === '/api/contractors') {
@@ -60,39 +73,51 @@ export async function handleContractorWorkerRoutes(
     const data = await repo.listContractors({
       page,
       pageSize,
+      regionId: effectiveRegionId,
+      contractorId: access.effectiveContractorId,
       zoneId: url.searchParams.get('zoneId')?.trim() || undefined,
       q: url.searchParams.get('q')?.trim() || undefined,
     });
-    return jsonResp({ ok: true, zones: VALID_ZONES, ...data }, 200, corsHeaders);
+    return jsonResp({ ok: true, regionId: effectiveRegionId, zones: regionZones, ...data }, 200, corsHeaders);
   }
 
   // 2. GET /api/contractors/:id/workers
   const contractorWorkersMatch = pathname.match(/^\/api\/contractors\/([^/]+)\/workers$/);
   if (contractorWorkersMatch && request.method === 'GET') {
     const contractorId = decodeURIComponent(contractorWorkersMatch[1]);
+    if (access.effectiveContractorId && contractorId !== access.effectiveContractorId) {
+      return jsonResp({ ok: false, error: '存取遭拒：您無權查閱其他承攬商人員名單。' }, 403, corsHeaders);
+    }
     const page = Math.max(1, Number(url.searchParams.get('page') || '1') || 1);
     const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get('pageSize') || '50') || 50));
     const data = await repo.listWorkers({
       page,
       pageSize,
+      regionId: effectiveRegionId,
       contractorId,
       zoneId: url.searchParams.get('zoneId')?.trim() || undefined,
       q: url.searchParams.get('q')?.trim() || undefined,
       attendanceStatus: url.searchParams.get('attendanceStatus')?.trim() || undefined,
       qualificationFilter: url.searchParams.get('qualificationStatus')?.trim() || undefined,
     });
-    return jsonResp({ ok: true, contractorId, ...data }, 200, corsHeaders);
+    return jsonResp({ ok: true, regionId: effectiveRegionId, contractorId, ...data }, 200, corsHeaders);
   }
 
   // 3. GET /api/contractors/:id
   const contractorDetailMatch = pathname.match(/^\/api\/contractors\/([^/]+)$/);
   if (contractorDetailMatch && request.method === 'GET') {
     const contractorId = decodeURIComponent(contractorDetailMatch[1]);
+    if (access.effectiveContractorId && contractorId !== access.effectiveContractorId) {
+      return jsonResp({ ok: false, error: '存取遭拒：承攬商僅可檢視自身公司資料。' }, 403, corsHeaders);
+    }
     const detail = await repo.getContractorDetail(contractorId);
     if (!detail) {
       return jsonResp({ ok: false, error: '找不到指定的承攬商資料。' }, 404, corsHeaders);
     }
-    return jsonResp({ ok: true, contractor: detail }, 200, corsHeaders);
+    if (enforceRegionIsolation && (detail.regionId || 'NORTH') !== effectiveRegionId) {
+      return jsonResp({ ok: false, error: '存取遭拒：您無權跨區查閱其他區域承攬商資料。' }, 403, corsHeaders);
+    }
+    return jsonResp({ ok: true, regionId: effectiveRegionId, contractor: detail }, 200, corsHeaders);
   }
 
   // 4. GET /api/workers
@@ -102,13 +127,14 @@ export async function handleContractorWorkerRoutes(
     const data = await repo.listWorkers({
       page,
       pageSize,
-      contractorId: url.searchParams.get('contractorId')?.trim() || undefined,
+      regionId: effectiveRegionId,
+      contractorId: access.effectiveContractorId || url.searchParams.get('contractorId')?.trim() || undefined,
       zoneId: url.searchParams.get('zoneId')?.trim() || undefined,
       q: url.searchParams.get('q')?.trim() || undefined,
       attendanceStatus: url.searchParams.get('attendanceStatus')?.trim() || undefined,
       qualificationFilter: url.searchParams.get('qualificationStatus')?.trim() || undefined,
     });
-    return jsonResp({ ok: true, zones: VALID_ZONES, ...data }, 200, corsHeaders);
+    return jsonResp({ ok: true, regionId: effectiveRegionId, zones: regionZones, ...data }, 200, corsHeaders);
   }
 
   // 4b. POST /api/workers/resolve-qr (Day 4: QR Code & Manual Code Qualification Check)
@@ -146,13 +172,29 @@ export async function handleContractorWorkerRoutes(
       );
     }
 
+    const resolvedRegion = (
+      (result.detail.worker as { regionId?: string }).regionId || 'NORTH'
+    ).toUpperCase();
+    if (enforceRegionIsolation && resolvedRegion !== effectiveRegionId) {
+      return jsonResp(
+        {
+          ok: false,
+          code: 'REGION_FORBIDDEN',
+          error: '存取遭拒：此 QR Code／人員編號隸屬其他區域工地，您目前登入的區域帳號無權查核。',
+        },
+        403,
+        corsHeaders
+      );
+    }
+
     return jsonResp(
       {
         ok: true,
+        regionId: effectiveRegionId,
         source: result.source,
         queriedAtTaipei: result.queriedAtTaipei,
         canNormalCheckIn: result.detail.worker.qualification.canDemoCheckIn,
-        zones: VALID_ZONES,
+        zones: regionZones,
         ...result.detail,
       },
       200,
@@ -160,12 +202,13 @@ export async function handleContractorWorkerRoutes(
     );
   }
 
-  // 4c. GET /api/workers/demo-qr-samples (Day 4: Curated 12 Test QR Codes)
+  // 4c. GET /api/workers/demo-qr-samples (Day 4: Curated Test QR Codes per Region)
   if (request.method === 'GET' && pathname === '/api/workers/demo-qr-samples') {
-    const samples = await repo.listDemoQrSamples();
+    const samples = await repo.listDemoQrSamples(effectiveRegionId);
     return jsonResp(
       {
         ok: true,
+        regionId: effectiveRegionId,
         total: samples.length,
         formatVersion: 'SAFESITE:v1:DEMO:<opaque_worker_id>',
         samples,
@@ -183,9 +226,16 @@ export async function handleContractorWorkerRoutes(
     if (!detail) {
       return jsonResp({ ok: false, error: '找不到指定的人員資料。' }, 404, corsHeaders);
     }
+    if (
+      enforceRegionIsolation &&
+      ((detail.worker as { regionId?: string }).regionId || 'NORTH') !== effectiveRegionId
+    ) {
+      return jsonResp({ ok: false, error: '存取遭拒：您無權跨區查閱他區人員資格。' }, 403, corsHeaders);
+    }
     return jsonResp(
       {
         ok: true,
+        regionId: effectiveRegionId,
         workerId: detail.worker.id,
         workerCode: detail.worker.workerCode,
         qualification: detail.worker.qualification,
@@ -205,13 +255,19 @@ export async function handleContractorWorkerRoutes(
     if (!detail) {
       return jsonResp({ ok: false, error: '找不到指定的人員資料。' }, 404, corsHeaders);
     }
-    return jsonResp({ ok: true, ...detail }, 200, corsHeaders);
+    if (
+      enforceRegionIsolation &&
+      ((detail.worker as { regionId?: string }).regionId || 'NORTH') !== effectiveRegionId
+    ) {
+      return jsonResp({ ok: false, error: '存取遭拒：您無權跨區查閱他區人員詳細資料。' }, 403, corsHeaders);
+    }
+    return jsonResp({ ok: true, regionId: effectiveRegionId, ...detail }, 200, corsHeaders);
   }
 
   // 7. GET /api/attendance/summary
   if (request.method === 'GET' && pathname === '/api/attendance/summary') {
-    const summary = await repo.getAttendanceSummary();
-    return jsonResp({ ok: true, summary, zones: VALID_ZONES }, 200, corsHeaders);
+    const summary = await repo.getAttendanceSummary(effectiveRegionId);
+    return jsonResp({ ok: true, regionId: effectiveRegionId, summary, zones: regionZones }, 200, corsHeaders);
   }
 
   // 8. GET /api/attendance
@@ -221,19 +277,20 @@ export async function handleContractorWorkerRoutes(
     const data = await repo.listAttendanceRecords({
       page,
       pageSize,
+      regionId: effectiveRegionId,
       dateFrom: url.searchParams.get('dateFrom')?.trim() || undefined,
       dateTo: url.searchParams.get('dateTo')?.trim() || undefined,
       zoneId: url.searchParams.get('zoneId')?.trim() || undefined,
-      contractorId: url.searchParams.get('contractorId')?.trim() || undefined,
+      contractorId: access.effectiveContractorId || url.searchParams.get('contractorId')?.trim() || undefined,
       workerId: url.searchParams.get('workerId')?.trim() || undefined,
       status: url.searchParams.get('status')?.trim() || undefined,
     });
-    return jsonResp({ ok: true, ...data }, 200, corsHeaders);
+    return jsonResp({ ok: true, regionId: effectiveRegionId, ...data }, 200, corsHeaders);
   }
 
   // 9. POST /api/attendance/check-in (Protected Demo Operation)
   if (request.method === 'POST' && pathname === '/api/attendance/check-in') {
-    const auth = verifyPhotoAuth(request, env);
+    const auth = access.writeAuth;
     if (!auth.authorized) {
       return jsonResp(
         {
@@ -242,7 +299,7 @@ export async function handleContractorWorkerRoutes(
             auth.error ||
             '未授權：執行示範進場操作需要有效的授權憑證（Authorization: Bearer <TOKEN>）。',
         },
-        auth.statusIfDenied,
+        writeDeniedStatus(access),
         corsHeaders
       );
     }
@@ -283,16 +340,18 @@ export async function handleContractorWorkerRoutes(
       note,
       idempotencyKey,
       operatedBy: auth.userId,
+      enforceRegionId: enforceRegionIsolation ? effectiveRegionId : undefined,
     });
 
     if (!result.ok) {
       return jsonResp({ ok: false, error: result.error }, result.status, corsHeaders);
     }
 
-    const summary = await repo.getAttendanceSummary();
+    const summary = await repo.getAttendanceSummary(effectiveRegionId);
     return jsonResp(
       {
         ok: true,
+        regionId: effectiveRegionId,
         deduplicated: result.deduplicated,
         record: {
           id: result.record.id,
@@ -317,7 +376,7 @@ export async function handleContractorWorkerRoutes(
 
   // 10. POST /api/attendance/check-out (Protected Demo Operation)
   if (request.method === 'POST' && pathname === '/api/attendance/check-out') {
-    const auth = verifyPhotoAuth(request, env);
+    const auth = access.writeAuth;
     if (!auth.authorized) {
       return jsonResp(
         {
@@ -326,7 +385,7 @@ export async function handleContractorWorkerRoutes(
             auth.error ||
             '未授權：執行示範離場操作需要有效的授權憑證（Authorization: Bearer <TOKEN>）。',
         },
-        auth.statusIfDenied,
+        writeDeniedStatus(access),
         corsHeaders
       );
     }
@@ -363,16 +422,18 @@ export async function handleContractorWorkerRoutes(
       note,
       idempotencyKey,
       operatedBy: auth.userId,
+      enforceRegionId: enforceRegionIsolation ? effectiveRegionId : undefined,
     });
 
     if (!result.ok) {
       return jsonResp({ ok: false, error: result.error }, result.status, corsHeaders);
     }
 
-    const summary = await repo.getAttendanceSummary();
+    const summary = await repo.getAttendanceSummary(effectiveRegionId);
     return jsonResp(
       {
         ok: true,
+        regionId: effectiveRegionId,
         deduplicated: result.deduplicated,
         record: {
           id: result.record.id,

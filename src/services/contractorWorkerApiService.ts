@@ -5,6 +5,7 @@
  * a runtime Bearer token (never hardcoded in source).
  */
 
+import { storageRepository } from '@/repositories/storageRepository';
 import { getPhotoApiBaseUrl } from './photoApiService';
 
 export interface LiveZoneOption {
@@ -231,7 +232,20 @@ export function formatTaipeiDisplay(iso: string | null | undefined): string {
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getPhotoApiBaseUrl()}${path}`, init);
+  const authSession = storageRepository.readAuthSession();
+  const mergedHeaders = new Headers(init?.headers || {});
+  if (!mergedHeaders.has('Authorization') && authSession?.token) {
+    mergedHeaders.set('Authorization', `Bearer ${authSession.token}`);
+  }
+  let finalPath = path;
+  if (authSession?.activeRegion?.id && !path.includes('regionId=')) {
+    const sep = path.includes('?') ? '&' : '?';
+    finalPath = `${path}${sep}regionId=${encodeURIComponent(authSession.activeRegion.id)}`;
+  }
+  const res = await fetch(`${getPhotoApiBaseUrl()}${finalPath}`, {
+    ...init,
+    headers: mergedHeaders,
+  });
   const data = await res.json();
   if (!res.ok) {
     throw new Error(data.error || `HTTP ${res.status}`);

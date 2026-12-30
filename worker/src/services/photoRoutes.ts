@@ -10,8 +10,9 @@ import {
   buildSafeR2ObjectKey,
   detectImageMimeFromMagicBytes,
   sha256Hex,
-  verifyPhotoAuth,
+  type PhotoAuthResult,
 } from './photoSecurity';
+import { resolveRegionalAccess, writeDeniedStatus } from './regionalScope';
 
 const DEFAULT_MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -53,6 +54,7 @@ function serializeRecord(row: PhotoRecordRow & { assets?: PhotoAssetRow[] }) {
     id: row.id,
     photoCode: row.photo_code,
     projectId: row.project_id,
+    regionId: row.region_id || 'NORTH',
     zoneId: row.zone_id,
     zoneName: row.zone_name || row.zone_id,
     contractorId: row.contractor_id,
@@ -75,8 +77,18 @@ function serializeRecord(row: PhotoRecordRow & { assets?: PhotoAssetRow[] }) {
 
 function canReadRecord(
   record: PhotoRecordRow,
-  auth: ReturnType<typeof verifyPhotoAuth>
+  auth: PhotoAuthResult,
+  allowedRegionId?: string,
+  enforceRegionIsolation = false
 ): { ok: true } | { ok: false; status: 401 | 403 | 503; error: string } {
+  const recRegion = (record.region_id || 'NORTH').toUpperCase();
+  if (enforceRegionIsolation && allowedRegionId && recRegion !== allowedRegionId) {
+    return {
+      ok: false,
+      status: 403,
+      error: '存取遭拒：您無權讀取其他區域之工地照片紀錄。',
+    };
+  }
   if (record.is_demo === 1 && record.visibility === 'public_demo') {
     return { ok: true };
   }
@@ -99,13 +111,24 @@ function canReadRecord(
 
 function canMutateRecord(
   record: PhotoRecordRow,
-  auth: ReturnType<typeof verifyPhotoAuth>
+  auth: PhotoAuthResult,
+  deniedStatus: 401 | 403 | 503,
+  allowedRegionId?: string,
+  enforceRegionIsolation = false
 ): { ok: true } | { ok: false; status: 401 | 403 | 503; error: string } {
   if (!auth.authorized) {
     return {
       ok: false,
-      status: auth.statusIfDenied,
+      status: deniedStatus,
       error: auth.error || '寫入照片資料需要有效授權憑證。',
+    };
+  }
+  const recRegion = (record.region_id || 'NORTH').toUpperCase();
+  if (enforceRegionIsolation && allowedRegionId && recRegion !== allowedRegionId) {
+    return {
+      ok: false,
+      status: 403,
+      error: '存取遭拒：您無權異動其他區域之工地照片紀錄。',
     };
   }
   if (record.visibility === 'public_demo' && !auth.isAdmin) {
@@ -173,7 +196,20 @@ export async function handlePhotoRoutes(
   }
 
   const repo = new D1PhotoRepository(env.DB);
-  const auth = verifyPhotoAuth(request, env);
+  const accessRes = await resolveRegionalAccess(
+    request,
+    env,
+    url.searchParams.get('regionId')?.trim() || undefined,
+    url.searchParams.get('contractorId')?.trim() || undefined
+  );
+  if (!accessRes.ok) {
+    return jsonResp({ ok: false, error: accessRes.error }, accessRes.status, corsHeaders);
+  }
+  const access = accessRes.access;
+  const auth = access.writeAuth;
+  const effectiveRegionId = access.effectiveRegionId;
+  const enforceRegionIsolation = Boolean(access.authCtx);
+  const deniedStatus = writeDeniedStatus(access);
   const clientIp = request.headers.get('CF-Connecting-IP') || 'local';
   const maxBytes = Math.max(
     1024 * 100,
@@ -193,6 +229,7 @@ export async function handlePhotoRoutes(
       callerUserId: auth.userId,
       isAdmin: auth.isAdmin,
       relatedCaseId,
+      regionId: effectiveRegionId,
     });
 
     const enriched = await Promise.all(
@@ -236,7 +273,7 @@ export async function handlePhotoRoutes(
   // -------------------------------------------------------------------------
   if (request.method === 'POST' && pathname === '/api/photos/comparisons') {
     if (!auth.authorized) {
-      return jsonResp({ ok: false, error: auth.error }, auth.statusIfDenied, corsHeaders);
+      return jsonResp({ ok: false, error: auth.error }, deniedStatus, corsHeaders);
     }
 
     const rl = checkRateLimit(`photo-write:${clientIp}`, uploadRateMax, uploadRateWindow);
@@ -280,8 +317,8 @@ export async function handlePhotoRoutes(
       );
     }
 
-    const canBefore = canReadRecord(beforeRec, auth);
-    const canAfter = canReadRecord(afterRec, auth);
+    const canBefore = canReadRecord(beforeRec, auth, effectiveRegionId, enforceRegionIsolation);
+    const canAfter = canReadRecord(afterRec, auth, effectiveRegionId, enforceRegionIsolation);
     if (!canBefore.ok) {
       return jsonResp({ ok: false, error: canBefore.error }, canBefore.status, corsHeaders);
     }
@@ -299,6 +336,7 @@ export async function handlePhotoRoutes(
       createdBy: auth.userId,
       isDemo: false,
       visibility: 'private_test',
+      regionId: effectiveRegionId,
     });
 
     return jsonResp(
@@ -349,10 +387,11 @@ export async function handlePhotoRoutes(
     const result = await repo.listRecords({
       page,
       pageSize,
+      regionId: effectiveRegionId,
       dateFrom: url.searchParams.get('dateFrom')?.trim() || undefined,
       dateTo: url.searchParams.get('dateTo')?.trim() || undefined,
       zoneId: url.searchParams.get('zoneId')?.trim() || undefined,
-      contractorId: url.searchParams.get('contractorId')?.trim() || undefined,
+      contractorId: access.effectiveContractorId || url.searchParams.get('contractorId')?.trim() || undefined,
       category: url.searchParams.get('category')?.trim() || undefined,
       relatedCaseId: url.searchParams.get('relatedCaseId')?.trim() || undefined,
       q: url.searchParams.get('q')?.trim() || undefined,
@@ -364,6 +403,7 @@ export async function handlePhotoRoutes(
     return jsonResp(
       {
         ok: true,
+        regionId: effectiveRegionId,
         authorizedView: auth.authorized,
         total: result.total,
         page: result.page,
@@ -381,7 +421,7 @@ export async function handlePhotoRoutes(
   // -------------------------------------------------------------------------
   if (request.method === 'POST' && pathname === '/api/photos') {
     if (!auth.authorized) {
-      return jsonResp({ ok: false, error: auth.error }, auth.statusIfDenied, corsHeaders);
+      return jsonResp({ ok: false, error: auth.error }, deniedStatus, corsHeaders);
     }
 
     const rl = checkRateLimit(`photo-write:${clientIp}`, uploadRateMax, uploadRateWindow);
@@ -436,7 +476,13 @@ export async function handlePhotoRoutes(
     const sanitizedId = rawId && /^[A-Za-z0-9_-]{6,64}$/.test(rawId) ? rawId : `photo-${crypto.randomUUID().slice(0, 12)}`;
     const existing = await repo.getRecordById(sanitizedId);
     if (existing) {
-      const scope = canMutateRecord(existing, auth);
+      const scope = canMutateRecord(
+        existing,
+        auth,
+        deniedStatus,
+        effectiveRegionId,
+        enforceRegionIsolation
+      );
       if (!scope.ok) {
         return jsonResp({ ok: false, error: scope.error }, scope.status, corsHeaders);
       }
@@ -455,6 +501,7 @@ export async function handlePhotoRoutes(
       id: sanitizedId,
       photoCode,
       projectId,
+      regionId: effectiveRegionId,
       zoneId,
       zoneName,
       contractorId,
@@ -488,7 +535,7 @@ export async function handlePhotoRoutes(
     if (!record) {
       return jsonResp({ ok: false, error: '找不到指定的照片紀錄。' }, 404, corsHeaders);
     }
-    const readCheck = canReadRecord(record, auth);
+    const readCheck = canReadRecord(record, auth, effectiveRegionId, enforceRegionIsolation);
     if (!readCheck.ok) {
       return jsonResp({ ok: false, error: readCheck.error }, readCheck.status, corsHeaders);
     }
@@ -522,7 +569,7 @@ export async function handlePhotoRoutes(
   const assetsPostMatch = pathname.match(/^\/api\/photos\/([^/]+)\/assets$/);
   if (assetsPostMatch && request.method === 'POST') {
     if (!auth.authorized) {
-      return jsonResp({ ok: false, error: auth.error }, auth.statusIfDenied, corsHeaders);
+      return jsonResp({ ok: false, error: auth.error }, deniedStatus, corsHeaders);
     }
 
     if (!env.PHOTOS_BUCKET) {
@@ -548,7 +595,13 @@ export async function handlePhotoRoutes(
       return jsonResp({ ok: false, error: '找不到對應的照片紀錄，請先建立紀錄再上傳影像。' }, 404, corsHeaders);
     }
 
-    const writeCheck = canMutateRecord(record, auth);
+    const writeCheck = canMutateRecord(
+      record,
+      auth,
+      deniedStatus,
+      effectiveRegionId,
+      enforceRegionIsolation
+    );
     if (!writeCheck.ok) {
       return jsonResp({ ok: false, error: writeCheck.error }, writeCheck.status, corsHeaders);
     }
@@ -720,7 +773,13 @@ export async function handlePhotoRoutes(
       if (!record) {
         return jsonResp({ ok: false, error: '找不到指定的照片紀錄。' }, 404, corsHeaders);
       }
-      const writeCheck = canMutateRecord(record, auth);
+      const writeCheck = canMutateRecord(
+        record,
+        auth,
+        deniedStatus,
+        effectiveRegionId,
+        enforceRegionIsolation
+      );
       if (!writeCheck.ok) {
         return jsonResp({ ok: false, error: writeCheck.error }, writeCheck.status, corsHeaders);
       }
@@ -775,7 +834,13 @@ export async function handlePhotoRoutes(
       if (!record) {
         return jsonResp({ ok: false, error: '找不到指定的照片紀錄。' }, 404, corsHeaders);
       }
-      const writeCheck = canMutateRecord(record, auth);
+      const writeCheck = canMutateRecord(
+        record,
+        auth,
+        deniedStatus,
+        effectiveRegionId,
+        enforceRegionIsolation
+      );
       if (!writeCheck.ok) {
         return jsonResp({ ok: false, error: writeCheck.error }, writeCheck.status, corsHeaders);
       }

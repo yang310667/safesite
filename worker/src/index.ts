@@ -25,6 +25,7 @@ import {
   loginUser,
   logoutSessionToken,
   resetPasswordByAdmin,
+  switchSessionRegion,
   updateUserByAdmin,
 } from './services/authService';
 import { executeEvalBatch, type SingleEvalResult } from './services/aiEvalEngine';
@@ -836,6 +837,30 @@ export default {
           200,
           corsHeaders
         );
+      }
+
+      // POST /api/auth/switch-region (Server-verified region switch for multi-region formal accounts)
+      if (request.method === 'POST' && pathname === '/api/auth/switch-region') {
+        const authRepo = new D1AuthRepository(env.DB);
+        const authRes = await authenticateSessionToken(authRepo, extractBearerToken(request));
+        if (!authRes.ok) {
+          return jsonResponse({ ok: false, error: authRes.error }, authRes.status, corsHeaders);
+        }
+        let body: { regionId?: unknown };
+        try {
+          body = (await request.json()) as typeof body;
+        } catch {
+          return jsonResponse({ ok: false, error: '無效的 JSON 格式。' }, 400, corsHeaders);
+        }
+        const swRes = await switchSessionRegion(
+          authRepo,
+          authRes.data,
+          typeof body.regionId === 'string' ? body.regionId : ''
+        );
+        if (!swRes.ok) {
+          return jsonResponse({ ok: false, error: swRes.error }, swRes.status, corsHeaders);
+        }
+        return jsonResponse({ ok: true, ...swRes.data }, 200, corsHeaders);
       }
 
       // POST /api/auth/change-password

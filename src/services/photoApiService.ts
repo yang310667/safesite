@@ -5,6 +5,8 @@
  * requires an authorized session token provided at runtime (never hardcoded).
  */
 
+import { storageRepository } from '@/repositories/storageRepository';
+
 export interface WebPhotoAsset {
   id: string;
   recordId: string;
@@ -86,11 +88,15 @@ export function getPhotoApiBaseUrl(): string {
 
 function buildAuthHeaders(authToken?: string, userId?: string): Record<string, string> {
   const headers: Record<string, string> = {};
-  if (authToken?.trim()) {
-    headers.Authorization = `Bearer ${authToken.trim()}`;
+  const session = storageRepository.readAuthSession();
+  const effectiveToken = authToken?.trim() || session?.token?.trim() || '';
+  if (effectiveToken) {
+    headers.Authorization = `Bearer ${effectiveToken}`;
   }
   if (userId?.trim()) {
     headers['X-SafeSite-User'] = userId.trim();
+  } else if (session?.user?.username) {
+    headers['X-SafeSite-User'] = session.user.username;
   }
   return headers;
 }
@@ -108,6 +114,14 @@ export const DEMO_FALLBACK_IMAGE_MAP: Record<string, string> = {
   'demo-photo-010': 'demo-photos/demo_10.png',
   'demo-photo-011': 'demo-photos/demo_11.png',
   'demo-photo-012': 'demo-photos/demo_12.png',
+  'demo-photo-c01': 'demo-photos/demo_07.png',
+  'demo-photo-c02': 'demo-photos/demo_02.png',
+  'demo-photo-c03': 'demo-photos/demo_04.png',
+  'demo-photo-c04': 'demo-photos/demo_05.png',
+  'demo-photo-s01': 'demo-photos/demo_10.png',
+  'demo-photo-s02': 'demo-photos/demo_02.png',
+  'demo-photo-s03': 'demo-photos/demo_01.png',
+  'demo-photo-s04': 'demo-photos/demo_09.png',
 };
 
 export function resolveDemoFallbackUrl(recordId: string): string {
@@ -126,6 +140,8 @@ export const photoApiService = {
     records: WebPhotoRecord[];
   }> {
     const qs = new URLSearchParams();
+    const session = storageRepository.readAuthSession();
+    if (session?.activeRegion?.id) qs.set('regionId', session.activeRegion.id);
     if (params.page) qs.set('page', String(params.page));
     if (params.pageSize) qs.set('pageSize', String(params.pageSize));
     if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
@@ -157,6 +173,8 @@ export const photoApiService = {
     complianceNotice: string;
   }> {
     const qs = new URLSearchParams();
+    const session = storageRepository.readAuthSession();
+    if (session?.activeRegion?.id) qs.set('regionId', session.activeRegion.id);
     if (params.relatedCaseId) qs.set('relatedCaseId', params.relatedCaseId);
 
     const res = await fetch(`${getPhotoApiBaseUrl()}/api/photos/comparisons?${qs.toString()}`, {

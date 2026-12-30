@@ -13,6 +13,7 @@ export interface PhotoRecordRow {
   id: string;
   photo_code: string;
   project_id: string;
+  region_id?: string;
   zone_id: string;
   zone_name: string;
   contractor_id: string | null;
@@ -56,11 +57,13 @@ export interface PhotoComparisonRow {
   created_at: string;
   is_demo: number;
   visibility: 'public_demo' | 'private_test';
+  region_id?: string;
 }
 
 export interface ListPhotosQuery {
   page: number;
   pageSize: number;
+  regionId?: string;
   dateFrom?: string;
   dateTo?: string;
   zoneId?: string;
@@ -90,6 +93,11 @@ export class D1PhotoRepository {
     } else if (!params.isAdmin && params.callerUserId) {
       where.push(`(visibility = 'public_demo' OR created_by = ?)`);
       binds.push(params.callerUserId);
+    }
+
+    if (params.regionId) {
+      where.push(`COALESCE(region_id, 'NORTH') = ?`);
+      binds.push(params.regionId);
     }
 
     if (params.dateFrom) {
@@ -190,6 +198,7 @@ export class D1PhotoRepository {
     id: string;
     photoCode: string;
     projectId: string;
+    regionId?: string;
     zoneId: string;
     zoneName: string;
     contractorId: string | null;
@@ -206,13 +215,14 @@ export class D1PhotoRepository {
     visibility: 'public_demo' | 'private_test';
   }): Promise<PhotoRecordRow> {
     const now = new Date().toISOString();
+    const regionId = input.regionId || 'NORTH';
     await this.db
       .prepare(
         `INSERT INTO photo_records (
           id, photo_code, project_id, zone_id, zone_name, contractor_id, contractor_name,
           title, category, description, work_type, related_case_id, created_by,
-          captured_at, captured_time_source, created_at, updated_at, is_demo, visibility
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          captured_at, captured_time_source, created_at, updated_at, is_demo, visibility, region_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         input.id,
@@ -233,7 +243,8 @@ export class D1PhotoRepository {
         now,
         now,
         input.isDemo ? 1 : 0,
-        input.visibility
+        input.visibility,
+        regionId
       )
       .run();
 
@@ -421,6 +432,7 @@ export class D1PhotoRepository {
     callerUserId?: string;
     isAdmin: boolean;
     relatedCaseId?: string;
+    regionId?: string;
   }): Promise<PhotoComparisonRow[]> {
     const where: string[] = [];
     const binds: unknown[] = [];
@@ -430,6 +442,11 @@ export class D1PhotoRepository {
     } else if (!params.isAdmin && params.callerUserId) {
       where.push(`(visibility = 'public_demo' OR created_by = ?)`);
       binds.push(params.callerUserId);
+    }
+
+    if (params.regionId) {
+      where.push(`COALESCE(region_id, 'NORTH') = ?`);
+      binds.push(params.regionId);
     }
 
     if (params.relatedCaseId) {
@@ -454,14 +471,16 @@ export class D1PhotoRepository {
     createdBy: string;
     isDemo: boolean;
     visibility: 'public_demo' | 'private_test';
+    regionId?: string;
   }): Promise<PhotoComparisonRow> {
     const now = new Date().toISOString();
+    const regionId = input.regionId || 'NORTH';
     await this.db
       .prepare(
         `INSERT INTO photo_comparisons (
           id, before_record_id, after_record_id, related_case_id, description,
-          created_by, created_at, is_demo, visibility
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          created_by, created_at, is_demo, visibility, region_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         input.id,
@@ -472,7 +491,8 @@ export class D1PhotoRepository {
         input.createdBy,
         now,
         input.isDemo ? 1 : 0,
-        input.visibility
+        input.visibility,
+        regionId
       )
       .run();
 

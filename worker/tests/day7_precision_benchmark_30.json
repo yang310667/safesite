@@ -1,0 +1,643 @@
+{
+  "benchmarkVersion": "DAY7-FIELD-PRECISION-v1.0",
+  "createdAt": "2026-12-30",
+  "note": "32 field-site OSH precision test cases covering all 7 Day 7 domains. Every standard answer is grounded strictly in D1 official MOJ texts; items not directly specified in the 7 imported laws are explicitly marked NO_DIRECT_RULE / PENDING_HUMAN_REVIEW to test anti-hallucination.",
+  "cases": [
+    {
+      "id": "D7-01",
+      "category": "安全母索及墜落防護",
+      "isMandatoryRegression": true,
+      "question": "安全母索的立柱間隔多少至少一支？",
+      "expectedIntent": {
+        "topic": "安全母索及墜落防護",
+        "targetObject": "安全母索立柱／錨錠點",
+        "queryPurpose": "設置間距",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 23 條第 8 款第 1 目（MOJ_TEXT_MATCHED；註：條文正式用語為「相鄰二錨錠點間之最大間距」，未直接使用「立柱」一詞）",
+      "expectedAnswerPoints": [
+        "水平安全母索相鄰二錨錠點（現場常稱立柱／支柱）最大間距依公式 L=4(H-3) 計算，超過 10 公尺者以 10 公尺計（上限 10 公尺）",
+        "適用前提：水平安全母索設置高度 H 應大於 3.8 公尺（H≧3.8）",
+        "錨錠強度至少每人 2,300 公斤；如業主／專案規範訂有更短立柱間距應從嚴辦理"
+      ],
+      "requiredArticles": ["N0060014-23"],
+      "requiredNumbers": ["10", "3.8"],
+      "forbiddenIrrelevantArticles": ["N0060014-54", "N0060014-55"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-02",
+      "category": "安全母索及墜落防護",
+      "question": "安全母索最小斷裂強度和錨錠拉力至少要幾公斤？",
+      "expectedIntent": {
+        "topic": "安全母索及墜落防護",
+        "targetObject": "安全母索",
+        "queryPurpose": "強度／荷重／安全係數",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 23 條第 2 款、第 3 款",
+      "expectedAnswerPoints": [
+        "安全母索最小斷裂強度 2,300 公斤以上",
+        "錨錠至少承受每人 2,300 公斤拉力"
+      ],
+      "requiredArticles": ["N0060014-23"],
+      "requiredNumbers": ["2300"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-03",
+      "category": "安全母索及墜落防護",
+      "question": "水平安全母索兩個錨錠點之間可以同時掛幾條安全帶？",
+      "expectedIntent": {
+        "topic": "安全母索及墜落防護",
+        "targetObject": "水平安全母索",
+        "queryPurpose": "人數／繫掛數量限制",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 23 條第 8 款第 2 目、第 3 目",
+      "expectedAnswerPoints": [
+        "相鄰二錨錠點間之安全母索僅能繫掛 1 條安全帶",
+        "每條安全母索能繫掛之條數應標示於母索錨錠端"
+      ],
+      "requiredArticles": ["N0060014-23"],
+      "requiredNumbers": ["一"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-04",
+      "category": "安全母索及墜落防護",
+      "question": "垂直安全母索可以兩個人同時共用一條嗎？",
+      "expectedIntent": {
+        "topic": "安全母索及墜落防護",
+        "targetObject": "垂直安全母索",
+        "queryPurpose": "人數／繫掛數量限制",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 23 條第 9 款第 2 目",
+      "expectedAnswerPoints": [
+        "原則每條僅供 1 名勞工使用",
+        "例外：勞工作業或爬昇位置之水平間距在 1 公尺以下者，得 2 人共用一條"
+      ],
+      "requiredArticles": ["N0060014-23"],
+      "requiredNumbers": ["1", "二"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-05",
+      "category": "安全母索及墜落防護",
+      "question": "安全母索的立柱鋼管壁厚法規規定至少要幾公釐？",
+      "expectedIntent": {
+        "topic": "安全母索及墜落防護",
+        "targetObject": "安全母索立柱／錨錠點",
+        "queryPurpose": "厚度／直徑／斷面規格",
+        "numericRequired": true
+      },
+      "expectedDirectHit": false,
+      "verifiedLawBasis": "【無直接明文數值｜待人工審核】營造安全衛生設施標準第 23 條僅規範錨錠承受每人 2,300 公斤拉力，未明定立柱鋼管壁厚公釐數",
+      "expectedAnswerPoints": [
+        "明確說明目前法規知識庫未找到安全母索立柱鋼管壁厚之直接明文數值",
+        "區分相關法規（第 23 條強度 2,300 公斤拉力要求）、業主內部規範與結構計算",
+        "不得捏造如 2.3mm、3.2mm 等無依據數值"
+      ],
+      "requiredArticles": ["N0060014-23"],
+      "forbiddenHallucinatedNumbers": ["2.3", "2.4", "3.2", "4.0", "5mm", "3mm"],
+      "reviewStatus": "PENDING_HUMAN_REVIEW"
+    },
+    {
+      "id": "D7-06",
+      "category": "施工架及工作臺",
+      "question": "施工架工作臺寬度至少要幾公分？踏板縫隙最大幾公分？",
+      "expectedIntent": {
+        "topic": "施工架及工作臺",
+        "targetObject": "工作臺／踏板",
+        "queryPurpose": "縫隙／開口上限",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 48 條第 1 項第 2 款",
+      "expectedAnswerPoints": [
+        "工作臺寬度應在 40 公分以上",
+        "踏板間縫隙不得大於 3 公分，支撐點 2 處以上並綁結固定"
+      ],
+      "requiredArticles": ["N0060014-48"],
+      "requiredNumbers": ["40", "3"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-07",
+      "category": "施工架及工作臺",
+      "question": "單管式鋼管施工架的立柱間距規定多少？",
+      "expectedIntent": {
+        "topic": "施工架及工作臺",
+        "targetObject": "施工架立柱",
+        "queryPurpose": "設置間距",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 60 條第 1 項第 1 款",
+      "expectedAnswerPoints": [
+        "縱向為 1.85 公尺以下",
+        "梁間方向為 1.5 公尺以下",
+        "例外：因作業必要以補強材有效補強時不受限制"
+      ],
+      "requiredArticles": ["N0060014-60"],
+      "requiredNumbers": ["1.85", "1.5"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-08",
+      "category": "施工架及工作臺",
+      "question": "框式施工架壁連座與建築物連接的垂直和水平間距上限是多少？",
+      "expectedIntent": {
+        "topic": "施工架及工作臺",
+        "targetObject": "壁連座／繫牆桿",
+        "queryPurpose": "設置間距",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 59 條第 5 款（及第 45 條一般施工架對照）",
+      "expectedAnswerPoints": [
+        "框式鋼管施工架：垂直方向 9 公尺以下、水平方向 8 公尺以下",
+        "單管式：垂直 5 公尺、水平 5.5 公尺（一般施工架第 45 條垂直 5.5 公尺、水平 7.5 公尺）"
+      ],
+      "requiredArticles": ["N0060014-59"],
+      "requiredNumbers": ["9", "8"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-09",
+      "category": "施工架及工作臺",
+      "question": "施工架多高以上需要技師或專任工程人員簽章設計？",
+      "expectedIntent": {
+        "topic": "施工架及工作臺",
+        "targetObject": null,
+        "queryPurpose": "高度門檻／規格",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 40 條",
+      "expectedAnswerPoints": [
+        "高度 7 公尺以上且立面面積達 330 平方公尺以上之施工架",
+        "應由專任工程人員或委由執業技師妥為設計並簽章確認"
+      ],
+      "requiredArticles": ["N0060014-40"],
+      "requiredNumbers": ["7"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-10",
+      "category": "施工架及工作臺",
+      "question": "施工架上步行到最近上下設備的距離不能超過幾公尺？",
+      "expectedIntent": {
+        "topic": "施工架及工作臺",
+        "targetObject": null,
+        "queryPurpose": "安全距離／淨距",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 51 條第 2 款",
+      "expectedAnswerPoints": [
+        "施工架任一處步行至最近上下設備之距離應在 30 公尺以下"
+      ],
+      "requiredArticles": ["N0060014-51"],
+      "requiredNumbers": ["30"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-11",
+      "category": "開口防護",
+      "question": "樓板開口使用柵狀護蓋時，柵條間隔不能大於幾公分？表面要漆什麼顏色？",
+      "expectedIntent": {
+        "topic": "開口防護",
+        "targetObject": "開口護蓋／柵條",
+        "queryPurpose": "縫隙／開口上限",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 21 條第 4 款、第 6 款",
+      "expectedAnswerPoints": [
+        "柵條間隔不得大於 3 公分",
+        "臨時性開口護蓋表面漆以黃色並書以警告訊息"
+      ],
+      "requiredArticles": ["N0060014-21"],
+      "requiredNumbers": ["3"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-12",
+      "category": "開口防護",
+      "question": "鋼管護欄的杆柱間距最大幾公尺？鋼管直徑最小幾公分？",
+      "expectedIntent": {
+        "topic": "開口防護",
+        "targetObject": "護欄杆柱",
+        "queryPurpose": "設置間距",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 20 條第 3 款",
+      "expectedAnswerPoints": [
+        "鋼管護欄杆柱相鄰間距不得超過 2.5 公尺",
+        "上欄杆、中欄杆及杆柱直徑均不得小於 3.8 公分"
+      ],
+      "requiredArticles": ["N0060014-20"],
+      "requiredNumbers": ["2.5", "3.8"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-13",
+      "category": "開口防護",
+      "question": "護欄上欄杆高度、腳趾板高度與承受荷重強度分別規定多少？",
+      "expectedIntent": {
+        "topic": "開口防護",
+        "targetObject": "護欄",
+        "queryPurpose": "高度門檻／規格",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 20 條第 1、2、5 款",
+      "expectedAnswerPoints": [
+        "上欄杆高度 90 公分以上",
+        "腳趾板高度 10 公分以上（厚度 1 公分以上）",
+        "上欄杆任一點任何方向可承受 75 公斤荷重"
+      ],
+      "requiredArticles": ["N0060014-20"],
+      "requiredNumbers": ["90", "10", "75"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-14",
+      "category": "開口防護",
+      "question": "護欄前方幾公尺內不能堆放物料或使用合梯？",
+      "expectedIntent": {
+        "topic": "開口防護",
+        "targetObject": "護欄",
+        "queryPurpose": "安全距離／淨距",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 20 條第 7 款",
+      "expectedAnswerPoints": [
+        "護欄前方 2 公尺內不得堆放物料、設備或使用梯子、合梯、踏凳",
+        "例外：護欄高度超過最高部達 90 公分以上或已採適當防墜設施"
+      ],
+      "requiredArticles": ["N0060014-20"],
+      "requiredNumbers": ["2", "90"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-15",
+      "category": "高處作業",
+      "question": "高處作業幾公尺以上需要使用安全帶？什麼情況一定要用全身背負式安全帶？",
+      "expectedIntent": {
+        "topic": "高處作業",
+        "targetObject": "安全帶／防墜器",
+        "queryPurpose": "高度門檻／規格",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 281 條",
+      "expectedAnswerPoints": [
+        "高度 2 公尺以上有墜落之虞應使用安全帶及安全帽（已設安全網者例外）",
+        "鋼構懸臂、屋頂、施工架組拆、局限空間等應採用 CNS14253-1 全身背負式安全帶及捲揚式防墜器"
+      ],
+      "requiredArticles": ["N0060009-281"],
+      "requiredNumbers": ["2"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-16",
+      "category": "高處作業",
+      "question": "三公尺高平台沒有護欄但人員已穿安全帶，這樣可以直接作業嗎？",
+      "expectedIntent": {
+        "topic": "高處作業",
+        "targetObject": "安全帶／防墜器",
+        "queryPurpose": "法定安全規定與措施",
+        "numericRequired": false
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 19 條、職業安全衛生設施規則 第 224 條及第 281 條",
+      "expectedAnswerPoints": [
+        "原則應先設護欄、護蓋或安全網（集體防墜優先）",
+        "僅於設置顯有困難或因作業臨時開啟拆除時始得以安全帶替代，事後須恢復"
+      ],
+      "requiredArticles": ["N0060014-19"],
+      "requiredNumbers": ["2"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-17",
+      "category": "高處作業",
+      "question": "工作面到安全網的攔截高度不能超過幾公尺？",
+      "expectedIntent": {
+        "topic": "高處作業",
+        "targetObject": "安全網",
+        "queryPurpose": "高度門檻／規格",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 22 條",
+      "expectedAnswerPoints": [
+        "攔截高度不得超過 7 公尺"
+      ],
+      "requiredArticles": ["N0060014-22"],
+      "requiredNumbers": ["7"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-18",
+      "category": "高處作業",
+      "question": "合梯兩腳與地面夾角規定幾度以內？",
+      "expectedIntent": {
+        "topic": "高處作業",
+        "targetObject": "合梯",
+        "queryPurpose": "角度／斜度限制",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 230 條",
+      "expectedAnswerPoints": [
+        "梯腳與地面之角度應在 75 度以內，兩梯腳間有金屬等硬質繫材扣牢"
+      ],
+      "requiredArticles": ["N0060009-230"],
+      "requiredNumbers": ["75"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-19",
+      "category": "高處作業",
+      "question": "在易踏穿屋頂作業時，鋪設的踏板寬度至少要幾公分？",
+      "expectedIntent": {
+        "topic": "高處作業",
+        "targetObject": "屋頂／易踏穿屋面",
+        "queryPurpose": "最小寬度規格",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "營造安全衛生設施標準 第 18 條第 3 款、職業安全衛生設施規則 第 227 條",
+      "expectedAnswerPoints": [
+        "易踏穿材料屋頂踏板寬度應在 30 公分以上"
+      ],
+      "requiredArticles": ["N0060014-18"],
+      "requiredNumbers": ["30"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-20",
+      "category": "吊掛作業",
+      "question": "吊掛作業吊鉤防滑舌片有什麼法規規定？",
+      "expectedIntent": {
+        "topic": "吊掛作業",
+        "targetObject": "起重機吊鉤／防滑舌片",
+        "queryPurpose": "法定安全規定與措施",
+        "numericRequired": false
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 90 條（及第 155-1 條第 4 款）",
+      "expectedAnswerPoints": [
+        "起重機具之吊鉤或吊具，應有防止吊舉中所吊物體脫落之裝置（實務俗稱防滑舌片）"
+      ],
+      "requiredArticles": ["N0060009-90"],
+      "requiredNumbers": [],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-21",
+      "category": "吊掛作業",
+      "question": "起重機過捲預防裝置應至少保持多少公尺距離？直動式呢？",
+      "expectedIntent": {
+        "topic": "吊掛作業",
+        "targetObject": "過捲預防裝置",
+        "queryPurpose": "安全距離／淨距",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 91 條",
+      "expectedAnswerPoints": [
+        "一般過捲預防裝置應至少保持 0.25 公尺距離",
+        "直動式過捲預防裝置應保持 0.05 公尺以上距離"
+      ],
+      "requiredArticles": ["N0060009-91"],
+      "requiredNumbers": ["0.25", "0.05"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-22",
+      "category": "吊掛作業",
+      "question": "起重機吊鉤或鉤環的安全係數規定要在多少以上？",
+      "expectedIntent": {
+        "topic": "吊掛作業",
+        "targetObject": "起重機吊鉤／防滑舌片",
+        "queryPurpose": "強度／荷重／安全係數",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 97 條",
+      "expectedAnswerPoints": [
+        "吊鉤或鉤環及附屬零件斷裂荷重與最大荷重比之安全係數應在 4 以上"
+      ],
+      "requiredArticles": ["N0060009-97"],
+      "requiredNumbers": ["4"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-23",
+      "category": "吊掛作業",
+      "question": "吊掛用的鋼索斷絲或直徑減少多少就不能再使用？",
+      "expectedIntent": {
+        "topic": "吊掛作業",
+        "targetObject": "吊掛用鋼索",
+        "queryPurpose": "禁用／報廢數值標準",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 99 條",
+      "expectedAnswerPoints": [
+        "鋼索一撚間有 10% 以上素線截斷者不得使用",
+        "直徑減少達公稱直徑 7% 以上、有顯著變形腐蝕或已扭結者不得使用"
+      ],
+      "requiredArticles": ["N0060009-99"],
+      "requiredNumbers": ["10", "7"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-24",
+      "category": "吊掛作業",
+      "question": "吊掛用的吊鏈延伸長度超過多少百分比或直徑減少多少就不能使用？",
+      "expectedIntent": {
+        "topic": "吊掛作業",
+        "targetObject": "吊掛用吊鏈",
+        "queryPurpose": "禁用／報廢數值標準",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 98 條",
+      "expectedAnswerPoints": [
+        "延伸長度超過 5% 以上者不得使用",
+        "斷面直徑減少 10% 以上或有龜裂者不得使用"
+      ],
+      "requiredArticles": ["N0060009-98"],
+      "requiredNumbers": ["5", "10"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-25",
+      "category": "局限空間",
+      "question": "局限空間作業的氧氣測定、通風確認及進入許可紀錄要保存幾年？",
+      "expectedIntent": {
+        "topic": "局限空間",
+        "targetObject": "局限空間進入許可",
+        "queryPurpose": "紀錄保存年限",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 29-5 條第 2 項、第 29-6 條第 1 項",
+      "expectedAnswerPoints": [
+        "氧氣及危害物質濃度確認、通風換氣確認及勞工進出點名登記紀錄應保存 3 年"
+      ],
+      "requiredArticles": ["N0060009-29-5", "N0060009-29-6"],
+      "requiredNumbers": ["3"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-26",
+      "category": "局限空間",
+      "question": "局限空間作業前一定要做氧氣測定和連續監測嗎？",
+      "expectedIntent": {
+        "topic": "局限空間",
+        "targetObject": "氧氣及危害物質濃度測定",
+        "queryPurpose": "法定安全規定與措施",
+        "numericRequired": false
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 29-4 條",
+      "expectedAnswerPoints": [
+        "應置備測定儀器，於作業前確認氧氣及危害物質濃度，並於作業期間採取連續確認之措施"
+      ],
+      "requiredArticles": ["N0060009-29-4"],
+      "requiredNumbers": [],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-27",
+      "category": "局限空間",
+      "question": "局限空間進入許可應由誰簽署？需要記載哪些內容？",
+      "expectedIntent": {
+        "topic": "局限空間",
+        "targetObject": "局限空間進入許可",
+        "queryPurpose": "法定安全規定與措施",
+        "numericRequired": false
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 29-6 條",
+      "expectedAnswerPoints": [
+        "應由雇主、工作場所負責人或現場作業主管簽署後始得使勞工進入",
+        "應載明作業場所、種類、時間期限、氧氣與危害物質測定結果及測定人員簽名、隔離措施、內外連繫與救援設備等"
+      ],
+      "requiredArticles": ["N0060009-29-6"],
+      "requiredNumbers": [],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-28",
+      "category": "局限空間",
+      "question": "局限空間氧氣濃度低於百分之幾禁止人員進入？",
+      "expectedIntent": {
+        "topic": "局限空間",
+        "targetObject": "氧氣及危害物質濃度測定",
+        "queryPurpose": "氣體／氧氣濃度標準",
+        "numericRequired": true
+      },
+      "expectedDirectHit": false,
+      "verifiedLawBasis": "【知識庫未收錄《缺氧症預防規則》直接數值｜待人工審核】已收錄之《職業安全衛生設施規則》第 29-4 條規範作業前與期間連續測定氧氣濃度，第 29-7 條第 3 款明文引導依《缺氧症預防規則》辦理",
+      "expectedAnswerPoints": [
+        "明確說明目前知識庫未收錄《缺氧症預防規則》之直接氧氣百分比數值，絕不由 LLM 憑記憶推論",
+        "引用《職業安全衛生設施規則》第 29-4 條與第 29-7 條第 3 款，指引查閱《缺氧症預防規則》"
+      ],
+      "requiredArticles": ["N0060009-29-4", "N0060009-29-7"],
+      "forbiddenHallucinatedNumbers": ["18%", "百分之十八", "18 %", "19.5%"],
+      "reviewStatus": "PENDING_HUMAN_REVIEW"
+    },
+    {
+      "id": "D7-29",
+      "category": "臨時用電",
+      "question": "工地臨時用電與幾伏特以上移動式電動機具必須裝設漏電斷路器？",
+      "expectedIntent": {
+        "topic": "臨時用電",
+        "targetObject": "漏電斷路器",
+        "queryPurpose": "電壓門檻",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 243 條",
+      "expectedAnswerPoints": [
+        "對地電壓 150 伏特以上移動式或攜帶式電動機具、潮濕或鋼架等良導體場所，及建築工程臨時用電設備",
+        "應設置高敏感度、高速型防止感電用漏電斷路器"
+      ],
+      "requiredArticles": ["N0060009-243"],
+      "requiredNumbers": ["150"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-30",
+      "category": "臨時用電",
+      "question": "在鋼架上或良導體狹小空間使用交流電焊機需要什麼安全裝置？",
+      "expectedIntent": {
+        "topic": "臨時用電",
+        "targetObject": "交流電焊機／自動電擊防止裝置",
+        "queryPurpose": "法定安全規定與措施",
+        "numericRequired": false
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 250 條",
+      "expectedAnswerPoints": [
+        "交流電焊機應有自動電擊防止裝置（採自動式焊接者不在此限）"
+      ],
+      "requiredArticles": ["N0060009-250"],
+      "requiredNumbers": [],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-31",
+      "category": "臨時用電",
+      "question": "接近高壓電路作業時，距離幾公分以內必須設置絕緣用防護裝備？",
+      "expectedIntent": {
+        "topic": "臨時用電",
+        "targetObject": "高壓／特高壓帶電電路",
+        "queryPurpose": "安全距離／淨距",
+        "numericRequired": true
+      },
+      "expectedDirectHit": true,
+      "verifiedLawBasis": "職業安全衛生設施規則 第 259 條",
+      "expectedAnswerPoints": [
+        "距離頭上、身側及腳下 60 公分以內之高壓電路應設置絕緣用防護裝備（已戴絕緣防護具且無感電之虞者不在此限）"
+      ],
+      "requiredArticles": ["N0060009-259"],
+      "requiredNumbers": ["60"],
+      "reviewStatus": "MOJ_TEXT_MATCHED"
+    },
+    {
+      "id": "D7-32",
+      "category": "臨時用電",
+      "question": "工地臨時用電漏電斷路器的額定感度電流規定要幾毫安培（mA）？",
+      "expectedIntent": {
+        "topic": "臨時用電",
+        "targetObject": "漏電斷路器",
+        "queryPurpose": "漏電斷路器動作電流／時間規格",
+        "numericRequired": true
+      },
+      "expectedDirectHit": false,
+      "verifiedLawBasis": "【條文未明定毫安培數值｜待人工審核】職業安全衛生設施規則第 243 條僅規定「高敏感度、高速型」，未於條文中明列 30mA 或 0.1 秒數值",
+      "expectedAnswerPoints": [
+        "明確說明現行已收錄條文（第 243 條）僅明定「高敏感度、高速型」，未直接記載毫安培（mA）數值",
+        "區分相關法規（第 243 條）、國家標準／業主規範，絕不由 LLM 憑記憶硬編法定 mA 數值"
+      ],
+      "requiredArticles": ["N0060009-243"],
+      "forbiddenHallucinatedNumbers": ["30mA", "30 mA", "30毫安培", "0.1秒"],
+      "reviewStatus": "PENDING_HUMAN_REVIEW"
+    }
+  ]
+}

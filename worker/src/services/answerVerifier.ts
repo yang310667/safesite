@@ -9,6 +9,7 @@ import {
   type VerificationStatus,
 } from '../types';
 import { OPERATOR_LABELS, VERIFICATION_TIER_LABELS } from '../constants';
+import type { Day7IntentAnalysis } from './intentAnalyzer';
 
 /**
  * Formats structured numeric limits faithfully to Taiwan legal wording.
@@ -100,6 +101,7 @@ export interface VerificationResult {
 export interface VerificationContext {
   intentType?: QueryIntentType;
   userQuery?: string;
+  day7Intent?: Day7IntentAnalysis;
 }
 
 /**
@@ -370,19 +372,20 @@ export function buildDeterministicSummary(
 
   if (cards.length > 0) {
     const primary = cards[0];
+    // Precision-first format: lead immediately with the exact requested value & conclusion (zero fluff!)
     const parts = [
-      `依《${primary.regulationName}》${primary.articleNo}${primary.paragraphRef ? `（${primary.paragraphRef}）` : ''}規定，${primary.requirementItem}為「${primary.formattedValue}」。`,
-      `適用條件：${primary.applicableConditions}`,
+      `【直接回答】${primary.requirementItem}：${primary.formattedValue}（依《${primary.regulationName}》${primary.articleNo}${primary.paragraphRef ? ` ${primary.paragraphRef}` : ''}）。`,
+      `【適用條件與限制】${primary.applicableConditions}`,
     ];
     if (primary.exceptions && !primary.exceptions.startsWith('無明文例外')) {
-      parts.push(`例外與限制：${primary.exceptions}`);
+      parts.push(`【例外規定】${primary.exceptions}`);
     }
-    if (cards.length > 1) {
+    if (cards.length > 1 && ctx.day7Intent?.numericRequirement.dimension !== 'spacing') {
       const others = cards
         .slice(1, 3)
         .map((c) => `${c.requirementItem}（${c.formattedValue}，${c.regulationName}${c.articleNo}）`)
         .join('；');
-      parts.push(`相關並列規範：${others}。`);
+      parts.push(`【相關並列規範】${others}。`);
     }
     return parts.join('\n');
   }

@@ -18,6 +18,31 @@ export const VALID_ZONES: ReadonlyArray<{ id: string; name: string }> = [
   { id: 'ZONE-D', name: 'D區 屋頂與吊運區' },
 ];
 
+export const ZONES_BY_REGION: Record<string, ReadonlyArray<{ id: string; name: string }>> = {
+  NORTH: VALID_ZONES,
+  CENTRAL: [
+    { id: 'ZONE-C1', name: 'C1區 封測廠主體' },
+    { id: 'ZONE-C2', name: 'C2區 廠務冰水機房' },
+    { id: 'ZONE-C3', name: 'C3區 無塵室吊裝區' },
+  ],
+  SOUTH: [
+    { id: 'ZONE-S1', name: 'S1區 微影主廠房' },
+    { id: 'ZONE-S2', name: 'S2區 超純水系統區' },
+    { id: 'ZONE-S3', name: 'S3區 外牆施工架區' },
+  ],
+};
+
+export function getZonesForRegion(regionId?: string): ReadonlyArray<{ id: string; name: string }> {
+  const key = (regionId || 'NORTH').toUpperCase();
+  return ZONES_BY_REGION[key] ?? VALID_ZONES;
+}
+
+export const ALL_VALID_ZONES: ReadonlyArray<{ id: string; name: string }> = [
+  ...ZONES_BY_REGION.NORTH,
+  ...ZONES_BY_REGION.CENTRAL,
+  ...ZONES_BY_REGION.SOUTH,
+];
+
 export interface ContractorRow {
   id: string;
   code: string;
@@ -35,6 +60,7 @@ export interface ContractorRow {
   closed_defect_count: number;
   defects_summary_json: string;
   is_demo: number;
+  region_id?: string;
 }
 
 export interface AssignmentRow {
@@ -62,6 +88,7 @@ export interface WorkerRow {
   missing_basic_docs: number;
   qr_token?: string | null;
   is_demo: number;
+  region_id?: string;
 }
 
 export interface TrainingRow {
@@ -100,6 +127,7 @@ export interface AttendanceRow {
   operated_by: string;
   note: string;
   is_demo: number;
+  region_id?: string;
   worker_code?: string;
   worker_name?: string;
   contractor_name?: string;
@@ -295,6 +323,8 @@ export class D1ContractorWorkerRepository {
   async listContractors(params: {
     page: number;
     pageSize: number;
+    regionId?: string;
+    contractorId?: string;
     zoneId?: string;
     q?: string;
     todayTaipei?: string;
@@ -303,6 +333,14 @@ export class D1ContractorWorkerRepository {
     const where: string[] = [];
     const binds: unknown[] = [];
 
+    if (params.regionId) {
+      where.push(`COALESCE(c.region_id, 'NORTH') = ?`);
+      binds.push(params.regionId);
+    }
+    if (params.contractorId) {
+      where.push(`c.id = ?`);
+      binds.push(params.contractorId);
+    }
     if (params.zoneId) {
       where.push(
         `(c.primary_zone_id = ? OR c.primary_zone_name = ? OR EXISTS (SELECT 1 FROM contractor_project_assignments a WHERE a.contractor_id = c.id AND (a.zone_id = ? OR a.zone_name = ?)))`
@@ -377,6 +415,7 @@ export class D1ContractorWorkerRepository {
         totalWorkersCount: workerMap.get(c.id) ?? 0,
         todayAttendanceCount: todayMap.get(c.id) ?? 0,
         currentlyOnSiteCount: onSiteMap.get(c.id) ?? 0,
+        regionId: c.region_id || 'NORTH',
         isDemo: c.is_demo === 1,
       })),
     };
@@ -458,6 +497,7 @@ export class D1ContractorWorkerRepository {
       totalWorkersCount: enrichedWorkers.length,
       todayAttendanceCount: Number(todayCheckInRes?.cnt ?? 0),
       currentlyOnSiteCount: onSiteCount,
+      regionId: row.region_id || 'NORTH',
       isDemo: row.is_demo === 1,
       assignments: (assignmentsRes.results ?? []).map((a) => ({
         id: a.id,
@@ -493,6 +533,7 @@ export class D1ContractorWorkerRepository {
   async listWorkers(params: {
     page: number;
     pageSize: number;
+    regionId?: string;
     contractorId?: string;
     zoneId?: string;
     q?: string;
@@ -504,6 +545,10 @@ export class D1ContractorWorkerRepository {
     const where: string[] = [];
     const binds: unknown[] = [];
 
+    if (params.regionId) {
+      where.push(`COALESCE(w.region_id, 'NORTH') = ?`);
+      binds.push(params.regionId);
+    }
     if (params.contractorId) {
       where.push(`(w.contractor_id = ? OR c.company_name = ?)`);
       binds.push(params.contractorId, params.contractorId);
@@ -589,7 +634,7 @@ export class D1ContractorWorkerRepository {
     ]);
 
     return {
-      worker: enrichedList[0],
+      worker: { ...enrichedList[0], regionId: row.region_id || 'NORTH' },
       trainings: (trainingsRes.results ?? []).map((t) => ({
         id: t.id,
         courseName: t.course_name,
@@ -622,32 +667,37 @@ export class D1ContractorWorkerRepository {
     };
   }
 
-  async getAttendanceSummary(todayTaipei?: string) {
+  async getAttendanceSummary(regionId?: string, todayTaipei?: string) {
     const today = todayTaipei || getTodayTaipeiDate();
     const serverTimeTaipei = getNowTaipeiIso();
+    const regFilter = regionId ? `AND COALESCE(region_id, 'NORTH') = ?` : '';
+    const regBinds = regionId ? [regionId] : [];
+    const workerRegWhere = regionId ? `WHERE COALESCE(w.region_id, 'NORTH') = ?` : '';
 
     const [todayDistinctRes, onSiteRes, crossMidnightRes, allWorkersRes] = await Promise.all([
       this.db
         .prepare(
-          `SELECT COUNT(DISTINCT worker_id) AS cnt FROM attendance_records WHERE check_in_date_taipei = ?`
+          `SELECT COUNT(DISTINCT worker_id) AS cnt FROM attendance_records WHERE check_in_date_taipei = ? ${regFilter}`
         )
-        .bind(today)
+        .bind(today, ...regBinds)
         .first<{ cnt: number }>(),
       this.db
         .prepare(
-          `SELECT COUNT(DISTINCT worker_id) AS cnt FROM attendance_records WHERE status = 'ON_SITE' AND check_out_at IS NULL`
+          `SELECT COUNT(DISTINCT worker_id) AS cnt FROM attendance_records WHERE status = 'ON_SITE' AND check_out_at IS NULL ${regFilter}`
         )
+        .bind(...regBinds)
         .first<{ cnt: number }>(),
       this.db
         .prepare(
-          `SELECT COUNT(DISTINCT worker_id) AS cnt FROM attendance_records WHERE status = 'ON_SITE' AND check_out_at IS NULL AND check_in_date_taipei < ?`
+          `SELECT COUNT(DISTINCT worker_id) AS cnt FROM attendance_records WHERE status = 'ON_SITE' AND check_out_at IS NULL AND check_in_date_taipei < ? ${regFilter}`
         )
-        .bind(today)
+        .bind(today, ...regBinds)
         .first<{ cnt: number }>(),
       this.db
         .prepare(
-          `SELECT w.*, c.company_name AS contractor_name FROM workers w JOIN contractors c ON c.id = w.contractor_id`
+          `SELECT w.*, c.company_name AS contractor_name FROM workers w JOIN contractors c ON c.id = w.contractor_id ${workerRegWhere}`
         )
+        .bind(...regBinds)
         .all<WorkerRow>(),
     ]);
 
@@ -655,6 +705,7 @@ export class D1ContractorWorkerRepository {
     const qualificationPendingCount = enrichedAll.filter((w) => w.qualification.needsAttention).length;
 
     return {
+      regionId: regionId || 'NORTH',
       dateTaipei: today,
       serverTimeTaipei,
       timezone: 'Asia/Taipei',
@@ -671,6 +722,7 @@ export class D1ContractorWorkerRepository {
   async listAttendanceRecords(params: {
     page: number;
     pageSize: number;
+    regionId?: string;
     dateFrom?: string;
     dateTo?: string;
     zoneId?: string;
@@ -682,6 +734,10 @@ export class D1ContractorWorkerRepository {
     const where: string[] = [];
     const binds: unknown[] = [];
 
+    if (params.regionId) {
+      where.push(`COALESCE(a.region_id, 'NORTH') = ?`);
+      binds.push(params.regionId);
+    }
     if (params.dateFrom) {
       where.push(`a.check_in_date_taipei >= ?`);
       binds.push(params.dateFrom.slice(0, 10));
@@ -761,6 +817,7 @@ export class D1ContractorWorkerRepository {
     note: string;
     idempotencyKey: string;
     operatedBy: string;
+    enforceRegionId?: string;
   }): Promise<
     | { ok: true; status: 200 | 201; deduplicated: boolean; record: AttendanceRow }
     | { ok: false; status: 400 | 403 | 404 | 409; error: string }
@@ -783,6 +840,14 @@ export class D1ContractorWorkerRepository {
       .first<WorkerRow>();
     if (!worker) {
       return { ok: false, status: 404, error: '找不到指定人員資料，無法辦理進場。' };
+    }
+    const workerRegion = (worker.region_id || 'NORTH').toUpperCase();
+    if (input.enforceRegionId && workerRegion !== input.enforceRegionId) {
+      return {
+        ok: false,
+        status: 403,
+        error: '存取遭拒：該人員不屬於目前登入之授權區域，不可跨區辦理進場。',
+      };
     }
 
     // 3. Re-evaluate worker qualification on backend (Day 4: block insufficient / expired / pending / banned)
@@ -814,8 +879,11 @@ export class D1ContractorWorkerRepository {
       };
     }
 
-    // 4. Validate zone exists
-    const zone = VALID_ZONES.find((z) => z.id === input.zoneId || z.name === input.zoneId);
+    // 4. Validate zone exists (region-aware)
+    const regionZones = getZonesForRegion(workerRegion);
+    const zone =
+      regionZones.find((z) => z.id === input.zoneId || z.name === input.zoneId) ??
+      ALL_VALID_ZONES.find((z) => z.id === input.zoneId || z.name === input.zoneId);
     if (!zone) {
       return { ok: false, status: 400, error: '無效的工區代碼，請選擇系統設定之工區。' };
     }
@@ -847,8 +915,8 @@ export class D1ContractorWorkerRepository {
           `INSERT INTO attendance_records (
             id, worker_id, contractor_id, zone_id, zone_name,
             check_in_at, check_in_date_taipei, check_out_at, status,
-            idempotency_key, operated_by, note, is_demo
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'ON_SITE', ?, ?, ?, 1)`
+            idempotency_key, operated_by, note, is_demo, region_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'ON_SITE', ?, ?, ?, 1, ?)`
         )
         .bind(
           id,
@@ -860,7 +928,8 @@ export class D1ContractorWorkerRepository {
           checkInDateTaipei,
           input.idempotencyKey || null,
           input.operatedBy,
-          input.note.slice(0, 300)
+          input.note.slice(0, 300),
+          workerRegion
         )
         .run();
     } catch (err) {
@@ -897,9 +966,10 @@ export class D1ContractorWorkerRepository {
     note: string;
     idempotencyKey: string;
     operatedBy: string;
+    enforceRegionId?: string;
   }): Promise<
     | { ok: true; status: 200; deduplicated: boolean; record: AttendanceRow }
-    | { ok: false; status: 400 | 404 | 409; error: string }
+    | { ok: false; status: 400 | 403 | 404 | 409; error: string }
   > {
     // 1. Idempotency check first
     if (input.idempotencyKey) {
@@ -925,6 +995,16 @@ export class D1ContractorWorkerRepository {
       if (!active) {
         return { ok: false, status: 404, error: '找不到指定的進場紀錄。' };
       }
+      if (
+        input.enforceRegionId &&
+        (active.region_id || 'NORTH').toUpperCase() !== input.enforceRegionId
+      ) {
+        return {
+          ok: false,
+          status: 403,
+          error: '存取遭拒：該進場紀錄不屬於目前登入之授權區域，不可跨區辦理離場。',
+        };
+      }
       if (active.status === 'CHECKED_OUT' || active.check_out_at !== null) {
         return {
           ok: false,
@@ -934,11 +1014,21 @@ export class D1ContractorWorkerRepository {
       }
     } else if (input.workerId) {
       const worker = await this.db
-        .prepare(`SELECT id FROM workers WHERE id = ? OR worker_code = ? LIMIT 1`)
+        .prepare(`SELECT id, region_id FROM workers WHERE id = ? OR worker_code = ? LIMIT 1`)
         .bind(input.workerId, input.workerId)
-        .first<{ id: string }>();
+        .first<{ id: string; region_id?: string }>();
       if (!worker) {
         return { ok: false, status: 404, error: '找不到指定人員資料。' };
+      }
+      if (
+        input.enforceRegionId &&
+        (worker.region_id || 'NORTH').toUpperCase() !== input.enforceRegionId
+      ) {
+        return {
+          ok: false,
+          status: 403,
+          error: '存取遭拒：該人員不屬於目前登入之授權區域，不可跨區辦理離場。',
+        };
       }
       active = await this.db
         .prepare(
@@ -1095,21 +1185,48 @@ export class D1ContractorWorkerRepository {
    * - Pending confirmation
    * - Entry banned
    */
-  async listDemoQrSamples() {
-    const curated: ReadonlyArray<{ workerId: string; scenarioTag: string; scenarioNote: string }> = [
-      { workerId: 'WRK-DEMO-075', scenarioTag: '正常資格・未進場', scenarioNote: '綠燈：可測試人工確認進場流程' },
-      { workerId: 'WRK-DEMO-076', scenarioTag: '正常資格・未進場', scenarioNote: '綠燈：可測試人工確認進場與防重複進場' },
-      { workerId: 'WRK-DEMO-034', scenarioTag: '正常資格・已進場', scenarioNote: '綠燈在場：可測試重複進場阻擋與辦理離場' },
-      { workerId: 'WRK-DEMO-035', scenarioTag: '正常資格・已進場', scenarioNote: '綠燈在場：可測試離場同步更新 Web' },
-      { workerId: 'WRK-DEMO-030', scenarioTag: '正常資格・跨夜在場', scenarioNote: '綠燈跨午夜仍在場：驗證跨日不消失' },
-      { workerId: 'WRK-DEMO-058', scenarioTag: '正常資格・已離場', scenarioNote: '綠燈今日已離場：可檢視歷史與再次進場' },
-      { workerId: 'WRK-DEMO-059', scenarioTag: '正常資格・已離場', scenarioNote: '綠燈今日已離場：可測試 Web/APP 同步' },
-      { workerId: 'WRK-DEMO-006', scenarioTag: '證照已過期', scenarioNote: '紅燈：資格不足，後端禁止正常進場' },
-      { workerId: 'WRK-DEMO-007', scenarioTag: '證照已過期', scenarioNote: '紅燈：顯示過期證照名稱與效期' },
-      { workerId: 'WRK-DEMO-014', scenarioTag: '教育訓練資料不足', scenarioNote: '灰燈：缺基本訓練／文件，禁止正常進場' },
-      { workerId: 'WRK-DEMO-021', scenarioTag: '資格待確認', scenarioNote: '橘燈：證照即將到期或待複核，禁止正常進場' },
-      { workerId: 'WRK-DEMO-001', scenarioTag: '停止進場', scenarioNote: '紅燈停權：顯示停止進場原因並禁止進場' },
-    ];
+  async listDemoQrSamples(regionId?: string) {
+    const reg = (regionId || 'NORTH').toUpperCase();
+    const curatedByRegion: Record<
+      string,
+      ReadonlyArray<{ workerId: string; scenarioTag: string; scenarioNote: string }>
+    > = {
+      NORTH: [
+        { workerId: 'WRK-DEMO-075', scenarioTag: '正常資格・未進場', scenarioNote: '綠燈：可測試人工確認進場流程' },
+        { workerId: 'WRK-DEMO-076', scenarioTag: '正常資格・未進場', scenarioNote: '綠燈：可測試人工確認進場與防重複進場' },
+        { workerId: 'WRK-DEMO-034', scenarioTag: '正常資格・已進場', scenarioNote: '綠燈在場：可測試重複進場阻擋與辦理離場' },
+        { workerId: 'WRK-DEMO-035', scenarioTag: '正常資格・已進場', scenarioNote: '綠燈在場：可測試離場同步更新 Web' },
+        { workerId: 'WRK-DEMO-030', scenarioTag: '正常資格・跨夜在場', scenarioNote: '綠燈跨午夜仍在場：驗證跨日不消失' },
+        { workerId: 'WRK-DEMO-058', scenarioTag: '正常資格・已離場', scenarioNote: '綠燈今日已離場：可檢視歷史與再次進場' },
+        { workerId: 'WRK-DEMO-059', scenarioTag: '正常資格・已離場', scenarioNote: '綠燈今日已離場：可測試 Web/APP 同步' },
+        { workerId: 'WRK-DEMO-006', scenarioTag: '證照已過期', scenarioNote: '紅燈：資格不足，後端禁止正常進場' },
+        { workerId: 'WRK-DEMO-007', scenarioTag: '證照已過期', scenarioNote: '紅燈：顯示過期證照名稱與效期' },
+        { workerId: 'WRK-DEMO-014', scenarioTag: '教育訓練資料不足', scenarioNote: '灰燈：缺基本訓練／文件，禁止正常進場' },
+        { workerId: 'WRK-DEMO-021', scenarioTag: '資格待確認', scenarioNote: '橘燈：證照即將到期或待複核，禁止正常進場' },
+        { workerId: 'WRK-DEMO-001', scenarioTag: '停止進場', scenarioNote: '紅燈停權：顯示停止進場原因並禁止進場' },
+      ],
+      CENTRAL: [
+        { workerId: 'WRK-C-003', scenarioTag: '正常資格・未進場', scenarioNote: '中區綠燈：可測試進場流程' },
+        { workerId: 'WRK-C-001', scenarioTag: '正常資格・已進場', scenarioNote: '中區綠燈在場：可測試離場流程' },
+        { workerId: 'WRK-C-002', scenarioTag: '正常資格・跨夜在場', scenarioNote: '中區跨午夜在場人員' },
+        { workerId: 'WRK-C-006', scenarioTag: '正常資格・已離場', scenarioNote: '中區今日已離場人員' },
+        { workerId: 'WRK-C-004', scenarioTag: '證照已過期', scenarioNote: '中區紅燈：禁止正常進場' },
+        { workerId: 'WRK-C-010', scenarioTag: '教育訓練資料不足', scenarioNote: '中區灰燈：資料不足' },
+        { workerId: 'WRK-C-011', scenarioTag: '資格待確認', scenarioNote: '中區橘燈：證照即將到期' },
+        { workerId: 'WRK-C-012', scenarioTag: '停止進場', scenarioNote: '中區紅燈停權：禁止進場' },
+      ],
+      SOUTH: [
+        { workerId: 'WRK-S-003', scenarioTag: '正常資格・未進場', scenarioNote: '南區綠燈：可測試進場流程' },
+        { workerId: 'WRK-S-001', scenarioTag: '正常資格・已進場', scenarioNote: '南區綠燈在場：可測試離場流程' },
+        { workerId: 'WRK-S-005', scenarioTag: '正常資格・跨夜在場', scenarioNote: '南區跨午夜在場人員' },
+        { workerId: 'WRK-S-006', scenarioTag: '正常資格・已離場', scenarioNote: '南區今日已離場人員' },
+        { workerId: 'WRK-S-007', scenarioTag: '證照已過期', scenarioNote: '南區紅燈：禁止正常進場' },
+        { workerId: 'WRK-S-008', scenarioTag: '教育訓練資料不足', scenarioNote: '南區灰燈：資料不足' },
+        { workerId: 'WRK-S-011', scenarioTag: '資格待確認', scenarioNote: '南區橘燈：證照即將到期' },
+        { workerId: 'WRK-S-012', scenarioTag: '停止進場', scenarioNote: '南區紅燈停權：禁止進場' },
+      ],
+    };
+    const curated = curatedByRegion[reg] ?? curatedByRegion.NORTH;
 
     const today = getTodayTaipeiDate();
     const ids = curated.map((c) => c.workerId);

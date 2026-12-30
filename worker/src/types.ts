@@ -566,7 +566,27 @@ export interface RegulationQueryResponse {
     equipmentName: string | null;
     prioritizedPcodes: string[];
     expandedRetrieval: boolean;
+    secondPassReformulated?: boolean;
   };
+  intentAnalysis?: {
+    workType: string;
+    topic: string;
+    targetObject: string | null;
+    queryPurpose: string;
+    numericRequired: boolean;
+    numericDimension: string | null;
+    expectedUnits: string[];
+    applicableConditions: string[];
+    expandedSynonyms: Array<{ from: string; to: string }>;
+  };
+  directMatchStatus?: 'DIRECT_MATCH' | 'PARTIAL_TOPIC_ONLY' | 'NO_DIRECT_RULE';
+  noDirectRuleGuidance?: {
+    missingDetail: string;
+    relatedRegulationNote: string;
+    ownerSpecNote: string;
+    generalSafetyAdvice: string;
+    clarificationPrompt: string;
+  } | null;
   disclaimer: string;
 }
 
